@@ -70,6 +70,6 @@ This evening's snapshot adds:
 - step-detail and generation-time analytics;
 - a delivery guard: a file offered for delivery must have a producing task.
 
-The public test suite now collects **2,444 tests**. The GitHub Actions badge on the README is the source of truth for the latest run; the preceding public snapshot was green with 2,123 passed and 64 skipped.
+The public test suite now collects **2,444 tests**. The GitHub Actions Windows / Python 3.11 run for this snapshot is green: **2,375 passed, 69 skipped**, run `52012966542` on commit `340b732`.
 
 Passing tests are not a substitute for an accepted production. Both signals are published because each answers a different question.

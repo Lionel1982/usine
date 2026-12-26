@@ -100,7 +100,7 @@ Here is the honest public snapshot from the local reference workspace:
 
 | Signal | Value | Read it as |
 |---|---:|---|
-| Test suite | **2,444 tests collected** | The CI badge tracks the latest snapshot; the previous run passed 2,123 tests with 64 skipped |
+| Test suite — GitHub Actions, Windows, Python 3.11 | **2,375 passed, 69 skipped** | 2,444 tests collected; the snapshot builds and tests cleanly |
 | Production tickets recorded | **376** | Real missions, not marketing demos |
 | Technically `done` tickets | 71 | Execution finished; not a conformance claim |
 | Goal Ledgers / evaluable Progress Ledgers | 287 / 177 | An explicit requirement and progress trail exists |
