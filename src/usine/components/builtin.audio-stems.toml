@@ -1,0 +1,19 @@
+id = "builtin.audio-stems"
+name = "Stem separation (Demucs)"
+kind = "script"
+description = "Splits a song into vocals, drums, bass and the rest with Demucs (local, MIT licence). About 1.3 GB of video memory, a few seconds for a short extract."
+[[capabilities]]
+name = "audio.stems"
+description = "Separate a song into 4 stems (vocals, drums, bass, other): inputs.file is an artifact id or a path; params.model htdemucs (default) | htdemucs_ft | mdx_extra. Returns the 4 stems as audio files with their measures. Use it to remix, to rework one instrument, or to measure each part with audio.analyze."
+quality = 0.8
+inputs = { type = "object", required = ["file"], properties = { file = { type = "string" }, model = { type = "string" } } }
+outputs = { type = "object", required = ["ok"], properties = { stems = { type = "object" }, measures = { type = "object" }, ok = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 1500
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.audio_stems:stems"
+check = "usine.builtins.audio_stems:check"

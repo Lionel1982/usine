@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from usine import improvements, meta, product
+from usine import improvements, meta, product, review
 from usine.app import build
 from usine.config import load
 from usine.contracts import Task, TaskStatus, Ticket, TicketStatus
@@ -428,3 +428,55 @@ def test_reset_time_budget_lifts_a_time_stop_and_restarts_the_count(u):
     assert ledger["status"] == "active" and ledger["budget_usage"]["elapsed_seconds"] == 0.0
     meta.evaluate(host, t.id)
     assert meta.load_goal(u.store, t.id)["budget_usage"]["elapsed_seconds"] == 0.0
+
+
+def _review_gaps(u, texts, monkeypatch):
+    t = waiting_ticket(u)
+    ledger, _ = meta.ensure_ledger(host_for(u), t.id)
+    monkeypatch.setattr(review, "view", lambda store, tid: {
+        "opinions": [],
+        "verdicts": [{"round": 1, "status": "succeeded", "decision": "reservations",
+                      "upheld": [{"kind": "block", "text": text, "argument": "motif retenu", "expert": "Juge"} for text in texts]}],
+    })
+    progress = meta.observe(host_for(u), t.id, ledger)
+    return [gap for gap in progress["gaps"] if gap["code"] == "review_block"]
+
+
+def test_review_blocks_on_the_same_artifact_are_grouped_into_one_gap(u, monkeypatch):
+    motifs = [
+        "result/figurine.glb : plus d'une tête",
+        "result/figurine.glb : plus de 2 bras",
+        "result/figurine.glb : plus de 2 jambes",
+        "result/figurine.glb : plus de 2 chaussures",
+        "result/figurine.glb : plus de 2 mains",
+    ]
+    gaps = _review_gaps(u, motifs, monkeypatch)
+    assert len(gaps) == 1
+    gap = gaps[0]
+    assert gap["key"].startswith("review_block:") and gap["code"] == "review_block"
+    assert gap["data"]["artifact"] == "result/figurine.glb"
+    assert gap["data"]["texts"] == motifs
+    assert gap["data"]["text"] == " ; ".join(motifs)
+    for motif in motifs:
+        assert motif in gap["title"]
+
+
+def test_two_formulations_of_the_same_missing_file_make_one_gap(u, monkeypatch):
+    motifs = [
+        "Le fichier result/figurine.glb n'existe pas",
+        "Le fichier 3D requis (figurine.glb) n'existe pas ou n'est pas livré",
+    ]
+    gaps = _review_gaps(u, motifs, monkeypatch)
+    assert len(gaps) == 1
+    assert gaps[0]["data"]["artifact"] == "result/figurine.glb"
+    assert gaps[0]["data"]["texts"] == motifs
+
+
+def test_review_blocks_on_different_artifacts_stay_two_gaps(u, monkeypatch):
+    gaps = _review_gaps(u, [
+        "result/figurine.glb : the figure has more than 1 heads",
+        "result/planche.png : la planche est floue",
+    ], monkeypatch)
+    assert len(gaps) == 2
+    assert {gap["data"]["artifact"] for gap in gaps} == {"result/figurine.glb", "result/planche.png"}
+    assert len({gap["key"] for gap in gaps}) == 2

@@ -57,8 +57,8 @@ def test_quality_gate_rejects_flat_plan_and_accepts_linked_hierarchy():
     hierarchy, errors, warnings = planning.quality_gate(deepcopy(flat), bp, {"software.generate": {}}, "jeu")
     assert hierarchy is not None  # the report is still returned for diagnosis
     assert any("subgoals" in e for e in errors)
-    assert any("justification" in e for e in errors)
-    assert any("crit" in e or "critère" in e for e in errors)
+    assert any("justification" in w for w in warnings)
+    assert any("sous-objectif" in e for e in errors)
     assert planning.quality_gate(deepcopy(_good_answer()), _bp(), {"software.generate": {}}, "jeu")[1] == []
 
 
@@ -74,9 +74,89 @@ def test_quality_gate_reports_missing_coverage_duplicate_and_unknown_capability(
     assert "redondantes" in joined
     assert "critères inconnus" in joined
     uncovered = _good_answer()
-    uncovered["tasks"][0]["criterion_ids"] = []
+    uncovered["tasks"][0]["criterion_ids"] = ["crit_balise"]
     _, uncovered_errors, _ = planning.quality_gate(uncovered, _bp(), {"software.generate": {}}, "jeu")
     assert "critère requis non couvert" in "\n".join(uncovered_errors)
+
+
+def test_quality_gate_completes_missing_editorial_fields_with_warnings():
+    answer = {
+        "subgoals": [{
+            "subgoal_id": "sg_01", "title": "Assembler une boucle de jeu vérifiable",
+            "objective": "Produire le jeu et prouver les interactions",
+        }],
+        "tasks": [
+            {"key": "task_01", "title": "Écrire la scène avec la balise interactive", "capability": "software.generate", "subgoal_id": "sg_01"},
+            {"key": "task_02", "title": "Afficher le HUD de progression", "capability": "software.generate", "subgoal_id": "sg_01"},
+        ],
+    }
+    hierarchy, errors, warnings = planning.quality_gate(answer, _bp(), {"software.generate": {}}, "jeu")
+    assert errors == []
+    task = answer["tasks"][0]
+    assert task["justification"] and task["success_criteria"] and task["expected_outputs"] and task["evidence"]
+    assert task["criterion_ids"] and hierarchy["subgoals"][0]["criterion_ids"]
+    assert hierarchy["subgoals"][0]["justification"] and hierarchy["subgoals"][0]["success_criteria"]
+    assert hierarchy["subgoals"][0]["evidence"] and hierarchy["subgoals"][0]["expected_outputs"]
+    assert hierarchy["coverage"]["uncovered"] == []
+    joined = "\n".join(warnings)
+    assert "tâche task_01 sans justification" in joined
+    assert "tâche task_01 sans `success_criteria` vérifiable" in joined
+    assert "tâche task_01 sans `expected_outputs` vérifiable" in joined
+    assert "tâche task_01 sans `evidence` vérifiable" in joined
+    assert "sous-objectif sg_01 ne cite aucun critère vérifiable du blueprint" in joined
+    assert "tâche task_01 ne cite aucun critère du blueprint" in joined
+
+
+def test_quality_gate_refuses_plan_with_no_criterion_mentioned_anywhere():
+    answer = {
+        "subgoals": [{
+            "subgoal_id": "sg_01", "title": "Assembler une boucle de jeu vérifiable",
+            "objective": "Produire le jeu et prouver les interactions",
+        }],
+        "tasks": [
+            {"key": "task_01", "title": "Écrire la scène de jeu", "capability": "software.generate", "subgoal_id": "sg_01"},
+            {"key": "task_02", "title": "Configurer les contrôles finaux", "capability": "software.generate", "subgoal_id": "sg_01"},
+        ],
+    }
+    _, errors, _ = planning.quality_gate(answer, _bp(), {"software.generate": {}}, "jeu")
+    assert errors
+    joined = "\n".join(errors)
+    assert "sous-objectif sg_01 ne cite aucun critère vérifiable du blueprint" in joined
+    assert "tâche task_01 ne cite aucun critère du blueprint" in joined
+    assert "tâche task_02 ne cite aucun critère du blueprint" in joined
+
+
+def test_quality_gate_derives_only_the_criterion_designated_by_the_text():
+    answer = {
+        "subgoals": [{
+            "subgoal_id": "sg_01", "title": "Assembler la boucle de balise",
+            "objective": "Produire le jeu et prouver les interactions", "criterion_ids": ["crit_balise"],
+        }],
+        "tasks": [
+            {"key": "task_01", "title": "Écrire la scène avec la balise interactive", "capability": "software.generate", "subgoal_id": "sg_01"},
+            {"key": "task_02", "title": "Contrôler les sorties du HUD", "capability": "software.generate", "subgoal_id": "sg_01", "criterion_ids": ["crit_hud"]},
+        ],
+    }
+    hierarchy, errors, warnings = planning.quality_gate(answer, _bp(), {"software.generate": {}}, "jeu")
+    assert errors == []
+    assert hierarchy["subgoals"][0]["criterion_ids"] == ["crit_balise"]
+    assert answer["tasks"][0]["criterion_ids"] == ["crit_balise"]
+    assert any("tâche task_01 ne cite aucun critère du blueprint — complété automatiquement : crit_balise" in w for w in warnings)
+
+
+def test_quality_gate_still_refuses_unknown_capability_unknown_criterion_and_uncovered_criterion():
+    unknown_cap = _good_answer()
+    unknown_cap["tasks"][0]["capability"] = "media.invented"
+    _, cap_errors, _ = planning.quality_gate(unknown_cap, _bp(), {"software.generate": {}}, "jeu")
+    assert any("capacité inconnue" in e for e in cap_errors)
+    unknown_criterion = _good_answer()
+    unknown_criterion["tasks"][0]["criterion_ids"] = ["crit_balise", "crit_inexistant"]
+    _, crit_errors, _ = planning.quality_gate(unknown_criterion, _bp(), {"software.generate": {}}, "jeu")
+    assert any("critères inconnus" in e for e in crit_errors)
+    uncovered = _good_answer()
+    uncovered["tasks"][0]["criterion_ids"] = ["crit_balise"]
+    _, uncovered_errors, _ = planning.quality_gate(uncovered, _bp(), {"software.generate": {}}, "jeu")
+    assert any("critère requis non couvert" in e for e in uncovered_errors)
 
 
 def test_quality_gate_rebuilds_missing_top_level_subgoals_from_task_links():

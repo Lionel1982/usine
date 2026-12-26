@@ -38,3 +38,7 @@ dist/
 *.sqlite
 .proto/
 labo/*/rendus/
+
+# Enregistrement vocal personnel (voix clonee) : jamais dans le depot
+voice-clone/
+reference/lionel*.wav

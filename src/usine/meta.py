@@ -331,6 +331,83 @@ def reconcile_ticket(host: Any, tid: str) -> dict[str, Any]:
     return {"ledger": ledger, "progress": progress, "event": event}
 
 
+_ARTIFACT_PATH_RE = re.compile(
+    r"(?<![\w/\\])([A-Za-z0-9_.-]+(?:[/\\][A-Za-z0-9_.-]+)*\.[A-Za-z][A-Za-z0-9]{1,7})(?![\w/\\])"
+)
+
+
+def _cited_artifact(text: str) -> str:
+    """The file path cited in a review block, normalized to forward slashes; empty when there is none."""
+    match = _ARTIFACT_PATH_RE.search(str(text or ""))
+    if not match:
+        return ""
+    path = match.group(1).replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def _canonical_artifacts(paths: list[str]) -> dict[str, str]:
+    """A bare filename joins the single cited path with the same basename; ambiguous or different paths stay distinct."""
+    full_by_base: dict[str, set[str]] = {}
+    for path in paths:
+        if "/" in path:
+            full_by_base.setdefault(path.rsplit("/", 1)[-1].lower(), set()).add(path)
+    out: dict[str, str] = {}
+    for path in paths:
+        if "/" not in path:
+            candidates = full_by_base.get(path.lower()) or set()
+            if len(candidates) == 1:
+                out[path] = next(iter(candidates))
+                continue
+        out[path] = path
+    return out
+
+
+def _group_review_blocks(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One block per blocked artifact (motifs listed, full texts kept), free-text blocks deduplicated by text."""
+    paths = [_cited_artifact(record["text"]) for record in records]
+    canonical = _canonical_artifacts([path for path in paths if path])
+    groups: dict[str, dict[str, Any]] = {}
+    order: list[tuple[str, Any]] = []
+    for record, path in zip(records, paths, strict=True):
+        if not path:
+            order.append(("plain", record))
+            continue
+        artifact = canonical.get(path, path)
+        key = artifact.lower()
+        if key not in groups:
+            group = {"artifact": artifact, "items": []}
+            groups[key] = group
+            order.append(("group", group))
+        groups[key]["items"].append(record)
+    blocks: list[dict[str, Any]] = []
+    for kind, value in order:
+        if kind == "plain":
+            record = value
+            text = record["text"]
+            blocks.append({
+                "key": "review_block:" + _hash(_norm(text), 10), "text": text, "texts": [text],
+                "argument": record.get("argument", ""), "expert": record.get("expert", ""),
+                "task_id": record.get("task_id", ""), "round": int(record.get("round") or 1),
+            })
+            continue
+        artifact, items = value["artifact"], value["items"]
+        texts = [item["text"] for item in items]
+        arguments = list(dict.fromkeys(item.get("argument", "") for item in items if item.get("argument")))
+        experts = list(dict.fromkeys(item.get("expert", "") for item in items if item.get("expert")))
+        task_ids = list(dict.fromkeys(item.get("task_id", "") for item in items if item.get("task_id")))
+        blocks.append({
+            "key": "review_block:" + _hash("artifact:" + artifact.lower(), 10), "text": " ; ".join(texts),
+            "texts": texts, "artifact": artifact, "argument": " ; ".join(arguments), "expert": ", ".join(experts),
+            "task_id": task_ids[0] if task_ids else "", "task_ids": task_ids,
+            "round": max(int(item.get("round") or 1) for item in items),
+            "items": [{"text": item["text"], "argument": item.get("argument", ""), "expert": item.get("expert", ""),
+                       "task_id": item.get("task_id", "")} for item in items],
+        })
+    return blocks
+
+
 def _review_info(store: Any, tid: str, tasks: list[Task]) -> dict[str, Any]:
     try:
         from . import review as review_module
@@ -343,7 +420,7 @@ def _review_info(store: Any, tid: str, tasks: list[Task]) -> dict[str, Any]:
     verdicts = [v for v in data.get("verdicts", []) if v.get("status") == "succeeded"]
     latest = max(verdicts, key=lambda v: int(v.get("round") or 1), default=None)
     seen: set[str] = set()
-    blocks = []
+    records: list[dict[str, Any]] = []
     if latest is not None:
         # The judge arbitrates experts' block proposals. Only upheld blocks remain real blockers;
         # rejected proposals are not blocking and must not be counted as review gaps.
@@ -354,10 +431,10 @@ def _review_info(store: Any, tid: str, tasks: list[Task]) -> dict[str, Any]:
             if not text or key in seen:
                 continue
             seen.add(key)
-            blocks.append({"key": "review_block:" + _hash(key, 10), "text": text,
-                           "argument": str(item.get("argument") or item.get("judge") or ""),
-                           "expert": str(item.get("expert") or ""), "task_id": str(item.get("task") or item.get("task_id") or ""),
-                           "round": int(latest.get("round") or max_round)})
+            records.append({"text": text,
+                            "argument": str(item.get("argument") or item.get("judge") or ""),
+                            "expert": str(item.get("expert") or ""), "task_id": str(item.get("task") or item.get("task_id") or ""),
+                            "round": int(latest.get("round") or max_round)})
     else:
         for o in opinions:
             for item in o.get("items", []) or []:
@@ -367,8 +444,9 @@ def _review_info(store: Any, tid: str, tasks: list[Task]) -> dict[str, Any]:
                 if not text or key in seen:
                     continue
                 seen.add(key)
-                blocks.append({"key": "review_block:" + _hash(key, 10), "text": text, "argument": str(item.get("argument") or ""),
-                               "expert": str(o.get("expert") or ""), "task_id": str(o.get("task") or ""), "round": max_round})
+                records.append({"text": text, "argument": str(item.get("argument") or ""),
+                                "expert": str(o.get("expert") or ""), "task_id": str(item.get("task") or ""), "round": max_round})
+    blocks = _group_review_blocks(records)
     review_tasks = [t for t in tasks if t.capability in ("review.expert", "review.verdict")]
     pending = [t.id for t in review_tasks if t.status not in (TaskStatus.SUCCEEDED, TaskStatus.CANCELLED)]
     return {"tasks_exist": bool(review_tasks), "pending_task_ids": pending, "blocks": blocks, "latest_verdict": latest,
@@ -478,10 +556,18 @@ def _build_gaps(store: Any, artifacts: Any, tid: str, ledger: dict[str, Any], cr
                     "expected_elements": list((entry.get("expected") or {}).get("expected_elements") or []), "reasons": reasons, "findings": findings}},
             })
     for block in review_info.get("blocks") or []:
-        gaps.append({"key": block["key"], "code": "review_block", "title": "Répondre au blocage de revue : " + block["text"][:160],
+        data = {"text": block["text"], "texts": block.get("texts") or [block["text"]],
+                "argument": block.get("argument") or "", "expert": block.get("expert") or ""}
+        if block.get("artifact"):
+            data["artifact"] = block["artifact"]
+        if block.get("task_ids"):
+            data["task_ids"] = block["task_ids"]
+        if block.get("items"):
+            data["items"] = block["items"]
+        task_ids = block.get("task_ids") or ([block["task_id"]] if block.get("task_id") else [])
+        gaps.append({"key": block["key"], "code": "review_block", "title": "Répondre au blocage de revue : " + block["text"][:300],
                      "detail": block.get("argument") or block["text"], "priority": 4, "required": True, "criterion_id": None,
-                     "evidence_ids": [block["task_id"]] if block.get("task_id") else [],
-                     "data": {"text": block["text"], "argument": block.get("argument") or "", "expert": block.get("expert") or ""}})
+                     "evidence_ids": list(dict.fromkeys(task_ids)), "data": data})
     for task in tasks:
         if task.status == TaskStatus.FAILED:
             gaps.append({"key": "task_failed:" + task.id, "code": "task_failed", "title": "Débloquer l'étape échouée : " + task.title,

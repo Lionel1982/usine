@@ -3,7 +3,7 @@
   audio.sfx    sound effect by synthesis (CPU, no model): explosion, laser, coin, jump, hit, door, footstep, chime, alarm...
   audio.voice  speech by the synthetic voices installed in Windows (« Microsoft Hortense », fr-FR; Zira/David, en-US),
                then the SAME machine's French/English speech recogniser listens to the file: the text must be said.
-               Synthetic voices only: nothing here imitates a real person.
+               engine=clone speaks with the voice of the owner (XTTS-v2, local, from his own recording), only on explicit request.
   audio.music  a piece of music by ACE-Step (local, MIT licence, the card is taken through the normal queue).
   audio.inspect measures any sound file (duration, silence, saturation) and says what is wrong with it.
 
@@ -133,6 +133,32 @@ def piper_voice(lang: str) -> Path | None:
     return model if model and model.is_file() and (PIPER_DIR / "lib" / "piper").is_dir() else None
 
 
+# Voice cloning (26/12, the owner's go): XTTS-v2 (coqui-tts), local and free, installed OUTSIDE the factory (<VOICE_CLONE_DIR>: lib + models).
+# Licence of the model: Coqui Public Model License, NON COMMERCIAL (information, not a block). The reference is a personal recording
+# (<VOICE_SAMPLE>): it is never in the repository and never copied into a result.
+CLONE_DIR = Path(os.environ.get("VOICE_CLONE_DIR", r"<VOICE_CLONE_DIR>"))
+CLONE_LANGS = {"fr", "en"}
+
+
+def clone_reference(speaker: str = "lionel") -> Path:
+    name = "".join(c for c in str(speaker or "lionel").lower() if c.isalnum() or c in "-_") or "lionel"
+    return CLONE_DIR / "reference" / f"{name}.wav"
+
+
+def clone_installed() -> bool:
+    return (CLONE_DIR / "lib" / "TTS").is_dir()
+
+
+def _clone_say(text_file: Path, reference: Path, out: Path, lang: str, device: str) -> subprocess.CompletedProcess:
+    # ffmpeg-dlls: the shared FFmpeg libraries that torchcodec (required by coqui-tts) loads
+    env = dict(os.environ, PYTHONPATH=str(CLONE_DIR / "lib"), PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+               PATH=str(CLONE_DIR / "ffmpeg-dlls") + os.pathsep + os.environ.get("PATH", ""))
+    script = Path(__file__).with_name("voice_clone_run.py")
+    return subprocess.run([sys.executable, str(script), "--text-file", str(text_file), "--reference", str(reference), "--out", str(out),
+                           "--lang", lang, "--models", str(CLONE_DIR / "models"), "--device", device],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=1800, creationflags=NO_WINDOW)
+
+
 def _piper_say(model: Path, text_file: Path, out: Path, speed: float) -> subprocess.CompletedProcess:
     env = dict(os.environ, PYTHONPATH=str(PIPER_DIR / "lib"), PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     return subprocess.run([sys.executable, "-m", "piper", "-m", str(model), "-i", str(text_file), "-f", str(out), "--length-scale", f"{speed:.2f}"],
@@ -152,9 +178,26 @@ def voice(ctx: RunContext) -> Result:
     model = piper_voice(lang) if engine in ("auto", "piper") else None
     if engine == "piper" and model is None:
         raise AdapterError(f"audio.voice: the Piper voice for {lang!r} is not installed ({PIPER_DIR})")
+    ref: Path | None = None
+    if engine == "clone":  # explicit only: « auto » never clones a voice
+        ref = clone_reference(str(_param(ctx, "speaker") or "lionel"))
+        if not ref.is_file():
+            raise AdapterError("audio.voice: the voice recording to copy is missing: record 6 to 30 seconds of clear speech (no music, no noise) "
+                               f"and save it as {ref}")
+        if not clone_installed():
+            raise AdapterError(f"audio.voice: the cloning engine (XTTS-v2) is not installed ({CLONE_DIR})")
+        if lang not in CLONE_LANGS:
+            raise AdapterError(f"audio.voice: the cloned voice speaks {', '.join(sorted(CLONE_LANGS))}, not {lang!r}")
     txt, wav = ctx.workdir / "say.txt", ctx.workdir / "voice.wav"
     txt.write_text(text, encoding="utf-8")
-    if model is not None:
+    if ref is not None:
+        t0 = time.time()
+        r = _clone_say(txt, ref, wav, lang, str(_param(ctx, "device") or "cpu").lower())  # CPU by default: the card belongs to the productions
+        if r.returncode != 0 or not wav.is_file():
+            raise AdapterError("audio.voice: voice cloning failed: " + (r.stderr or r.stdout)[-400:])
+        pick = f"clone:{ref.stem}"
+        ctx.log(f"audio.voice: cloned voice made in {time.time() - t0:.0f} s")
+    elif model is not None:
         rate = int(_param(ctx, "rate", 0) or 0)  # same -10..10 scale as Windows; Piper speaks slower with a larger length scale
         r = _piper_say(model, txt, wav, max(0.6, min(1.6, 1.0 - rate * 0.04)))
         if r.returncode != 0 or not wav.is_file():
@@ -169,6 +212,8 @@ def voice(ctx: RunContext) -> Result:
         if r.returncode != 0 or not wav.is_file():
             raise AdapterError("audio.voice: speech synthesis failed: " + (r.stderr or r.stdout)[-300:])
     extra: dict[str, Any] = {"voice": pick, "synthetic": True, "text": text}
+    if ref is not None:
+        extra.update(cloned=True, credit="Voice cloned locally with XTTS-v2 (Coqui Public Model License, non-commercial use only) from the owner's own recording")
     if model is not None:
         extra["credit"] = "Piper voice trained on the SIWIS corpus (CC BY 4.0, University of Edinburgh)"
     if culture in recs:

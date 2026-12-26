@@ -1,0 +1,19 @@
+id = "builtin.character-rig"
+name = "Character rigging (Mixamo bones)"
+kind = "script"
+description = "Puts a skeleton with Mixamo bone names and skin weights on a painted figurine (GLB), through Blender. Taken back from Creation Studio. No GPU."
+[[capabilities]]
+name = "character.rig"
+description = "Rig a painted character model: inputs.file is a GLB (artifact id or path) with vertex colours, params.name an optional short name. The skeleton is found on the silhouette itself (no template), bones carry Mixamo names so Mixamo animations apply directly, skin is weighted automatically. Returns the rigged .blend, a picture of the bones over the silhouette, test poses and deformation measures (stretched or crushed edges, vertices without a bone). Use it before animating or posing a character."
+quality = 0.8
+inputs = { type = "object", required = ["file"], properties = { file = { type = "string" }, name = { type = "string" } } }
+outputs = { type = "object", required = ["ok"], properties = { measures = { type = "object" }, skeleton = { type = "string" }, ok = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 1500
+[execution.config]
+callable = "usine.builtins.character_rig:rig"
+check = "usine.builtins.character_rig:check"

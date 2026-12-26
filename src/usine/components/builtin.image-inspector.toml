@@ -1,0 +1,19 @@
+id = "builtin.image-inspector"
+name = "Image mechanical checks"
+kind = "script"
+description = "Checks a picture without any model: painted transparency checkerboard, a sheet of several poses where one sprite was asked, upscaled or blurred picture, busy background where a plain one was asked, missing alpha, size."
+[[capabilities]]
+name = "image.inspect"
+description = "Mechanical check of an image: inputs.file is an artifact id or a path; params.kind sprite|icon|background|plain|generic (default generic). Returns the list of problems and ok, plus each measure. Observation only."
+quality = 0.8
+inputs = { type = "object", required = ["file"], properties = { file = { type = "string" }, kind = { type = "string" } } }
+outputs = { type = "object", required = ["ok"], properties = { checks = { type = "object" }, problems = { type = "array", items = { type = "string" } }, ok = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 120
+[execution.config]
+callable = "usine.builtins.image_inspect:inspect"
+check = "usine.builtins.image_inspect:check"

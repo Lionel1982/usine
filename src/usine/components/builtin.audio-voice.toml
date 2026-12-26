@@ -1,13 +1,13 @@
 id = "builtin.audio-voice"
 name = "Voice maker"
 kind = "script"
-description = "Speaks a text with a synthetic voice installed in Windows (French: Microsoft Hortense; English: Zira, David), on the CPU. Then the machine's speech recogniser listens to the file and the result is refused if the text is not clearly said. Never imitates a real person."
+description = "Speaks a text with a synthetic voice installed in Windows (French: Microsoft Hortense; English: Zira, David), on the CPU. Then the machine's speech recogniser listens to the file and the result is refused if the text is not clearly said. Engine params.engine 'clone' (explicit only) speaks with the voice of the owner from his own recording; no other voice is ever cloned."
 [[capabilities]]
 name = "audio.voice"
-description = "Produce a spoken voice file (WAV) from a text: narration, dialogue line, announcement. inputs.text REQUIRED; params.lang 'fr' (default) or 'en'; params.rate -10..10; params.voice optional exact voice name. Synthetic voices only, no cloning of a real person. The spoken text is checked by listening to the file (word error rate), with the heard text returned."
+description = "Produce a spoken voice file (WAV) from a text: narration, dialogue line, announcement. inputs.text REQUIRED; params.lang 'fr' (default) or 'en'; params.rate -10..10; params.voice optional exact voice name. params.engine 'clone' = the owner's own voice (XTTS-v2, local, reference recording lionel.wav), only when asked; no cloning of anyone else. The spoken text is checked by listening to the file (word error rate), with the heard text returned."
 quality = 0.55
 dependencies = ["audio.sfx"]
-inputs = { type = "object", required = ["text"], properties = { text = { type = "string" }, lang = { type = "string" }, rate = { type = "integer" }, voice = { type = "string" } } }
+inputs = { type = "object", required = ["text"], properties = { text = { type = "string" }, lang = { type = "string" }, rate = { type = "integer" }, voice = { type = "string" }, engine = { type = "string" } } }
 outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, audio = { type = "object" }, verified = { type = "boolean" }, heard = { type = "string" }, word_error_rate = { type = "number" } } }
 [requirements]
 gpu_vram_mb = 0

@@ -146,9 +146,9 @@ def test_five_domain_corpus_is_rejected_without_hierarchy_and_passes_with_it():
             {k: deepcopy(task[k]) for k in ("key", "title", "capability", "depends_on") if k in task}
             for task in domain["tasks"]
         ]}
-        _, before_errors, _ = planning.quality_gate(before, domain["blueprint"], domain["catalogue"], domain["request"])
+        _, before_errors, before_warnings = planning.quality_gate(before, domain["blueprint"], domain["catalogue"], domain["request"])
         assert any("subgoals" in e for e in before_errors), domain["name"]
-        assert any("justification" in e for e in before_errors), domain["name"]
+        assert any("justification" in w for w in before_warnings), domain["name"]
         after = {"subgoals": deepcopy(domain["subgoals"]), "tasks": deepcopy(domain["tasks"])}
         hierarchy, errors, warnings = planning.quality_gate(after, domain["blueprint"], domain["catalogue"], domain["request"])
         assert not errors, (domain["name"], errors)
@@ -167,10 +167,11 @@ def test_corpus_detects_the_concrete_defects_a_bad_plan_can_hide():
     answer["tasks"].append(deepcopy(answer["tasks"][2]))
     for task in answer["tasks"]:
         task["criterion_ids"] = [c for c in task.get("criterion_ids", []) if c != "crit_resolution"]
-    _, errors, _ = planning.quality_gate(answer, domain["blueprint"], domain["catalogue"], domain["request"])
+    _, errors, warnings = planning.quality_gate(answer, domain["blueprint"], domain["catalogue"], domain["request"])
     joined = "\n".join(errors)
+    noted = "\n".join(warnings)
     assert "trop vague" in joined
-    assert "aucun critère" in joined
-    assert "sans justification" in joined
+    assert "aucun critère" in noted
+    assert "sans justification" in noted
     assert "redondantes" in joined
     assert "critère requis non couvert" in joined

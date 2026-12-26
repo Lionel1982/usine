@@ -327,3 +327,89 @@ def test_realistic_sfx_goes_through_comfyui_and_is_checked(tmp_path, monkeypatch
         assert sent["graph"]["3"]["inputs"]["text"] == "rain on a tin roof"
     finally:
         app.close()
+
+
+# ---------------------------------------------------------------- engine=clone (XTTS-v2, 26/12)
+
+def _fake_clone_dir(tmp_path, monkeypatch, with_reference=True):
+    root = tmp_path / "voice-clone"
+    (root / "lib" / "TTS").mkdir(parents=True)
+    (root / "reference").mkdir()
+    if with_reference:
+        _tone(root / "reference" / "lionel.wav", 8.0)
+    monkeypatch.setattr(A, "CLONE_DIR", root)
+    return root
+
+
+def test_cloned_voice_without_the_recording_says_where_to_put_it(tmp_path, monkeypatch):
+    root = _fake_clone_dir(tmp_path, monkeypatch, with_reference=False)
+    called = []
+    monkeypatch.setattr(A, "_clone_say", lambda *a: called.append(a))
+    app, ctx = _ctx(tmp_path, inputs={"text": "Bonjour"}, params={"engine": "clone"})
+    try:
+        with pytest.raises(AdapterError, match="lionel.wav") as e:
+            A.voice(ctx)
+        assert str(root / "reference") in str(e.value) and not called
+    finally:
+        app.close()
+
+
+def test_cloned_voice_without_the_engine_installed_is_refused(tmp_path, monkeypatch):
+    root = _fake_clone_dir(tmp_path, monkeypatch)
+    (root / "lib" / "TTS").rmdir()
+    app, ctx = _ctx(tmp_path, inputs={"text": "Bonjour"}, params={"engine": "clone"})
+    try:
+        with pytest.raises(AdapterError, match="not installed"):
+            A.voice(ctx)
+    finally:
+        app.close()
+
+
+def test_auto_never_clones_a_voice(tmp_path, monkeypatch):
+    _fake_clone_dir(tmp_path, monkeypatch)
+    called = []
+    monkeypatch.setattr(A, "_clone_say", lambda *a: called.append(a))
+    app, ctx = _ctx(tmp_path, inputs={"text": "Bonjour"}, params={"engine": "auto", "speaker": "../../secret"})
+    monkeypatch.setattr(A, "installed_speech", lambda wd: ({}, set()))
+    monkeypatch.setattr(A, "piper_voice", lambda lang: None)
+    try:
+        with pytest.raises(AdapterError, match="no fr-FR synthetic voice"):
+            A.voice(ctx)
+        assert not called
+    finally:
+        app.close()
+    assert A.clone_reference("../../secret").parent == A.CLONE_DIR / "reference"  # the speaker name cannot leave the folder
+
+
+def _clone_ctx(tmp_path, monkeypatch, heard):
+    _fake_clone_dir(tmp_path, monkeypatch)
+
+    def fake(txt, ref, out, lang, device):
+        assert device == "cpu" and ref.name == "lionel.wav" and lang == "fr"
+        _tone(out, 3.0)
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(A, "_clone_say", fake)
+    monkeypatch.setattr(A, "installed_speech", lambda wd: ({}, {"fr-FR"}))
+    monkeypatch.setattr(A, "_ps", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": heard, "stderr": ""})())
+    return _ctx(tmp_path, inputs={"text": "Bonjour, bienvenue dans l'usine."}, params={"engine": "clone"})
+
+
+def test_cloned_voice_is_checked_by_listening_and_marked(tmp_path, monkeypatch):
+    app, ctx = _clone_ctx(tmp_path, monkeypatch, "bonjour bienvenue dans l'usine")
+    try:
+        r = A.voice(ctx)
+        o = r.outputs
+        assert o["voice"] == "clone:lionel" and o["cloned"] and o["text_checked"] and o["word_error_rate"] <= 0.25 and "non-commercial" in o["credit"]
+        assert o["verified"] and o["files"]
+    finally:
+        app.close()
+
+
+def test_cloned_voice_is_refused_when_the_text_is_not_heard(tmp_path, monkeypatch):
+    app, ctx = _clone_ctx(tmp_path, monkeypatch, "autre chose du tout")
+    try:
+        with pytest.raises(AdapterError, match="not clearly said"):
+            A.voice(ctx)
+    finally:
+        app.close()

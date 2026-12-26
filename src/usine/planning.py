@@ -87,8 +87,9 @@ def _stable(prefix: str, value: str, used: set[str]) -> str:
     return out
 
 
-def _normalize_subgoals(raw: Any, criterion_ids: set[str]) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:
+def _normalize_subgoals(raw: Any, criterion_ids: set[str], warnings: list[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:
     errors: list[str] = []
+    warnings = warnings if warnings is not None else []
     items = raw if isinstance(raw, list) else []
     if not items:
         return [], {}, ["La décomposition doit contenir `subgoals` : des sous-objectifs explicites, reliés aux critères du blueprint."]
@@ -111,11 +112,10 @@ def _normalize_subgoals(raw: Any, criterion_ids: set[str]) -> tuple[list[dict[st
         if unknown:
             errors.append(f"sous-objectif {sid} référence des critères inconnus : {', '.join(unknown)}{_known_ids_hint(criterion_ids)}")
         ids = list(dict.fromkeys(r for _, r in canon if r is not None))  # canonical ids of the blueprint
-        if not ids:
-            errors.append(f"sous-objectif {sid} ne cite aucun critère vérifiable du blueprint")
         justification = str(item.get("justification") or "").strip()
         if not justification:
-            errors.append(f"sous-objectif {sid} sans justification")
+            justification = f"Sous-objectif « {title} » : {str(item.get('objective') or title).strip() or 'étape du plan'}."
+            warnings.append(f"sous-objectif {sid} sans justification — complétée automatiquement : {justification}")
         out.append({
             "subgoal_id": sid, "title": title,
             "objective": str(item.get("objective") or title).strip(),
@@ -250,19 +250,57 @@ def apply_recipe_contract(answer: dict[str, Any], recipe: dict[str, Any], bluepr
     return answer
 
 
+_CRITERION_STOPWORDS = frozenset({
+    "les", "des", "une", "dans", "pour", "avec", "sans", "par", "sur", "est", "sont", "qui", "que",
+    "the", "and", "for", "with", "from", "that", "this", "must", "are", "has", "have", "its", "into",
+    "crit", "criterion", "critere", "task", "tache", "subgoal", "sous", "objectif", "resultat", "result",
+})
+
+
+def _criterion_tokens(*values: Any) -> set[str]:
+    tokens: set[str] = set()
+    for value in values:
+        for item in _strings(value):
+            tokens.update(re.findall(r"[a-z0-9]{3,}", _norm(item)))
+    return {token for token in tokens if token not in _CRITERION_STOPWORDS}
+
+
+def _derive_criteria(criteria: list[dict[str, Any]], *values: Any) -> list[str]:
+    """Deterministic criterion ids for a task/subgoal that cites none: unique text match only, else []."""
+    ids = [str(c.get("criterion_id")) for c in criteria if c.get("criterion_id")]
+    if not ids:
+        return []
+    tokens = _criterion_tokens(*values)
+    if tokens:
+        scores: list[tuple[int, str]] = []
+        for criterion in criteria:
+            cid = str(criterion.get("criterion_id") or "")
+            if not cid:
+                continue
+            overlap = len(tokens & _criterion_tokens(criterion.get("text"), cid))
+            if overlap:
+                scores.append((overlap, cid))
+        if scores:
+            best = max(score for score, _ in scores)
+            winners = [cid for score, cid in scores if score == best]
+            if len(winners) == 1:
+                return winners
+    return []
+
+
 def quality_gate(answer: dict[str, Any], blueprint: dict[str, Any] | None, catalogue: dict[str, Any], request: str) -> tuple[dict[str, Any] | None, list[str], list[str]]:
     """Normalize the hierarchy in `answer` and return both errors and warnings.
 
-    Only called for plans with a blueprint. A bad hierarchy is rejected before Engine.add_tasks;
-    the existing Planner loop then retries with this feedback. Legacy recipes and plans without a
-    blueprint keep their historical contract.
+    Only called for plans with a blueprint. A plan that cannot be executed is rejected before
+    Engine.add_tasks; purely editorial missing fields are completed deterministically and reported
+    as warnings. Legacy recipes and plans without a blueprint keep their historical contract.
     """
     if not blueprint:
         return None, [], []
     errors: list[str] = []
     warnings: list[str] = []
-    criteria = [c for c in blueprint.get("criteria") or [] if c.get("required", True)]
-    crit_ids = {c.get("criterion_id") for c in criteria if c.get("criterion_id")}
+    criteria = [c for c in blueprint.get("criteria") or [] if c.get("required", True) and c.get("criterion_id")]
+    crit_ids = {str(c.get("criterion_id")) for c in criteria if c.get("criterion_id")}
     resolve_crit = _criterion_resolver(crit_ids)
     raw_subgoals = answer.get("subgoals")
     if isinstance(raw_subgoals, dict):
@@ -277,12 +315,12 @@ def quality_gate(answer: dict[str, Any], blueprint: dict[str, Any] | None, catal
         raw_subgoals.extend(missing)
         warnings.append(f"sous-objectifs reconstitués depuis les subgoal_id des tâches ({len(missing)}), le modèle n'a pas fourni la liste `subgoals` complète")
     answer["subgoals"] = raw_subgoals
-    subgoals, aliases, sub_errors = _normalize_subgoals(raw_subgoals, crit_ids)
+    subgoals, aliases, sub_errors = _normalize_subgoals(raw_subgoals, crit_ids, warnings)
     errors.extend(sub_errors)
     known_sg = {s["subgoal_id"] for s in subgoals}
     used_titles: dict[tuple[str, str], str] = {}
-    covered: set[str] = set()
     referenced_sg: set[str] = set()
+    missing_task_criteria: list[tuple[dict[str, Any], str, str, str]] = []
     for i, task in enumerate(raw_tasks):
         if not isinstance(task, dict):
             continue
@@ -300,40 +338,98 @@ def quality_gate(answer: dict[str, Any], blueprint: dict[str, Any] | None, catal
         else:
             referenced_sg.add(sid)
         task["subgoal_id"] = sid if sid in known_sg else ""
-        justification = str(task.get("justification") or "").strip()
-        if not justification:
-            errors.append(f"tâche {key} sans justification (pourquoi existe-t-elle ?)")
-        task["justification"] = justification
         ids = _strings(task.get("criterion_ids") or task.get("criterion_id"))
         canon = [(c, resolve_crit(c)) for c in ids]
         unknown = [c for c, r in canon if r is None]
         if unknown:
             errors.append(f"tâche {key} cite des critères inconnus : {', '.join(unknown)}{_known_ids_hint(crit_ids)}")
         valid_ids = list(dict.fromkeys(r for _, r in canon if r is not None))  # canonical ids, never the model's spelling
-        if not valid_ids:
-            errors.append(f"tâche {key} ne cite aucun critère du blueprint")
+        if not ids:
+            missing_task_criteria.append((task, key, title, cap))
         task["criterion_ids"] = valid_ids
-        covered.update(valid_ids)
+        outputs = _strings(task.get("expected_outputs")) or [f"{title or key} ({cap or 'sortie'})"]
         for field in SUCCESS_FIELDS:
             values = _strings(task.get(field))
             if not values:
-                errors.append(f"tâche {key} sans `{field}` vérifiable")
+                if field == "success_criteria":
+                    values = [f"La tâche « {title or key} » se termine avec succès et produit : {', '.join(outputs)}."]
+                elif field == "expected_outputs":
+                    values = outputs
+                else:
+                    values = [f"sortie de la tâche « {title or key} », artefacts produits et contrôle de {cap or 'la capacité'}"]
+                warnings.append(f"tâche {key} sans `{field}` vérifiable — complété automatiquement : {values[0]}")
             task[field] = values
+        justification = str(task.get("justification") or "").strip()
+        if not justification:
+            justification = f"Tâche « {title or key} » ({cap or 'capacité'}) : produit {', '.join(_strings(task.get('expected_outputs')))}."
+            warnings.append(f"tâche {key} sans justification (pourquoi existe-t-elle ?) — complétée automatiquement : {justification}")
+        task["justification"] = justification
         if _vague_title(title):
             errors.append(f"tâche {key} trop vague : {title!r} — préciser l'objet, l'action et le résultat attendu")
         sig = (cap, _norm(title))
         if sig in used_titles:
             errors.append(f"tâches redondantes : {used_titles[sig]} et {key} ont le même titre et la même capacité")
         used_titles[sig] = key
+    tasks_by_sg: dict[str, list[dict[str, Any]]] = {}
+    for task in raw_tasks:
+        if isinstance(task, dict) and task.get("subgoal_id") in known_sg:
+            tasks_by_sg.setdefault(task["subgoal_id"], []).append(task)
+    unresolved_subgoals: list[dict[str, Any]] = []
+    for subgoal in subgoals:
+        if subgoal.get("criterion_ids"):
+            continue
+        linked = [c for task in tasks_by_sg.get(subgoal["subgoal_id"], []) for c in (task.get("criterion_ids") or [])]
+        derived = list(dict.fromkeys(linked)) or _derive_criteria(
+            criteria, subgoal.get("title"), subgoal.get("objective"), subgoal.get("justification")
+        )
+        if derived:
+            subgoal["criterion_ids"] = derived
+            warnings.append(
+                f"sous-objectif {subgoal['subgoal_id']} ne cite aucun critère vérifiable du blueprint "
+                f"— complété automatiquement : {', '.join(derived)}"
+            )
+        else:
+            unresolved_subgoals.append(subgoal)
+    sg_by_id = {s["subgoal_id"]: s for s in subgoals}
+    for task, key, title, cap in missing_task_criteria:
+        subgoal = sg_by_id.get(task.get("subgoal_id") or "")
+        derived = list((subgoal or {}).get("criterion_ids") or [])
+        if not derived:
+            derived = _derive_criteria(criteria, title, cap, task.get("expected_outputs"), task.get("justification"))
+        task["criterion_ids"] = derived
+        if derived:
+            warnings.append(f"tâche {key} ne cite aucun critère du blueprint — complété automatiquement : {', '.join(derived)}")
+        else:
+            errors.append(f"tâche {key} ne cite aucun critère du blueprint")
+    for subgoal in unresolved_subgoals:
+        linked = [c for task in tasks_by_sg.get(subgoal["subgoal_id"], []) for c in (task.get("criterion_ids") or [])]
+        derived = list(dict.fromkeys(linked))
+        if derived:
+            subgoal["criterion_ids"] = derived
+            warnings.append(
+                f"sous-objectif {subgoal['subgoal_id']} ne cite aucun critère vérifiable du blueprint "
+                f"— complété automatiquement : {', '.join(derived)}"
+            )
+        else:
+            errors.append(f"sous-objectif {subgoal['subgoal_id']} ne cite aucun critère vérifiable du blueprint")
+    covered: set[str] = set()
+    for task in raw_tasks:
+        if isinstance(task, dict):
+            covered.update(task.get("criterion_ids") or [])
+    for subgoal in subgoals:
+        sid = subgoal["subgoal_id"]
+        if subgoal.get("required", True) and not subgoal.get("success_criteria"):
+            subgoal["success_criteria"] = [f"Les critères {', '.join(subgoal.get('criterion_ids') or []) or 'du sous-objectif'} sont satisfaits par les tâches de {sid}."]
+            warnings.append(f"sous-objectif {sid} sans success_criteria détaillé — complété automatiquement")
+        if not subgoal.get("expected_outputs"):
+            subgoal["expected_outputs"] = [f"résultats du sous-objectif « {subgoal.get('title') or sid} »"]
+        if subgoal.get("required", True) and not subgoal.get("evidence"):
+            subgoal["evidence"] = [f"preuves des critères {', '.join(subgoal.get('criterion_ids') or []) or 'du sous-objectif'} : sorties et artefacts contrôlés"]
+            warnings.append(f"sous-objectif {sid} sans preuve attendue détaillée — complétée automatiquement")
     for sid in known_sg - referenced_sg:
         errors.append(f"sous-objectif {sid} sans tâche exécutable")
     for cid in sorted(crit_ids - covered):
         errors.append(f"critère requis non couvert par une tâche : {cid}")
-    for subgoal in subgoals:
-        if subgoal.get("required", True) and not subgoal.get("success_criteria"):
-            warnings.append(f"sous-objectif {subgoal['subgoal_id']} sans success_criteria détaillé")
-        if subgoal.get("required", True) and not subgoal.get("evidence"):
-            warnings.append(f"sous-objectif {subgoal['subgoal_id']} sans preuve attendue détaillée")
     hierarchy = {
         "schema": PLAN_SCHEMA, "request_excerpt": request[:500], "blueprint_id": blueprint.get("blueprint_id"),
         "criteria": blueprint.get("criteria") or [], "subgoals": subgoals,

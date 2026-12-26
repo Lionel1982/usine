@@ -1,0 +1,19 @@
+id = "builtin.audio-comparer"
+name = "Sound comparer"
+kind = "script"
+description = "Compares two versions of a sound with measured differences (level, spectrum, energy, tempo, key, silences)."
+[[capabilities]]
+name = "audio.compare"
+description = "Compare two versions of a sound: inputs.a and inputs.b are artifact ids or paths. Returns the measured differences with which ones are significant, and plain statements built only from them."
+quality = 0.8
+inputs = { type = "object", required = ["a", "b"], properties = { a = { type = "string" }, b = { type = "string" } } }
+outputs = { type = "object", required = ["ok"], properties = { result = { type = "object" }, ok = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.audio_analysis:compare"
+check = "usine.builtins.audio_analysis:check"

@@ -30,6 +30,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.ruff]
+extend-exclude = ["src/usine/builtins/audio_tool", "src/usine/builtins/character_tool"]  # standalone measuring programs run in another interpreter
 line-length = 140
 target-version = "py311"
 

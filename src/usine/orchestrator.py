@@ -1074,6 +1074,7 @@ class Orchestrator:
             progress_file=(self.home or self.workdir) / "progress" / f"{run_id}.json",
             state_dir=(self.home or self.workdir) / "state" / task.id,
         )
+        ctx.on_log = _live_log_writer((self.home or self.workdir) / "progress" / f"{run_id}.log")  # 22/12: the dashboard shows what a step says while it runs
         try:
             with open((self.home or self.workdir) / "dispatch-trace.log", "a", encoding="utf-8") as f:
                 f.write(f"{time.time():.3f} pid={os.getpid()} orchestrator_context_ready run={run_id}\n")
@@ -1250,6 +1251,18 @@ def _check_contract(manifest, capability: str, side: str, values: dict, task_con
     missing = [k for k in required or [] if values.get(k) is None or values.get(k) == ""]
     if missing:
         raise AdapterError(f"{manifest.id}: required {side} missing: {', '.join(missing)}")
+
+
+def _live_log_writer(path):
+    """Appends each log line of a running step to progress/<run>.log (best effort: a log must never fail a run)."""
+    def write(line: str) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(str(line)[:2000] + "\n")
+        except OSError:
+            pass
+    return write
 
 
 def _llm_metrics(calls: list[dict]) -> dict[str, float]:

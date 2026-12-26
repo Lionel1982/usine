@@ -247,6 +247,39 @@ def _verify_without_command(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]
     return [t for t in tasks if t["capability"] == "software.verify" and not (t.get("params") or {}).get("command")]
 
 
+_MEDIA_EXTENSIONS = {".mp4", ".mov", ".webm", ".avi", ".mkv", ".gif", ".wav", ".mp3", ".ogg", ".flac", ".glb", ".gltf", ".fbx", ".blend", ".stl", ".3mf", ".obj", ".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _unproduced_deliverables(tasks: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """26/12 (B03D06): the package listed cabane.mp4 but no task rendered a video. Every file a deliver.package names must have
+    a producer in the plan: its exact name, or at least its extension, appears in another task (script, params, title). The
+    README is written by the factory itself. Returns (package title, file) for each file nobody makes."""
+    import json
+
+    out: list[tuple[str, str]] = []
+    for pk in tasks:
+        if pk.get("capability") != "deliver.package":
+            continue
+        files = (pk.get("params") or {}).get("files")
+        if not isinstance(files, list):
+            continue
+        text = " ".join(
+            json.dumps([t.get("title"), t.get("params"), t.get("inputs")], ensure_ascii=False, default=str).lower()
+            for t in tasks if t is not pk and t.get("capability") != "deliver.package"
+        ).replace("\\\\", "/")
+        for f in files:
+            name = str(f).replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if not name or name == "readme.md":
+                continue
+            ext = "." + name.rsplit(".", 1)[-1] if "." in name else ""
+            if ext not in _MEDIA_EXTENSIONS:  # code files are often written by the generating task itself: only media/models are checked
+                continue
+            if name in text or (ext and ext in text):
+                continue
+            out.append((pk.get("title") or pk.get("id", ""), str(f)))
+    return out
+
+
 def _invalid_media_workflows(tasks: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """Reject media.workflow tasks before ComfyUI is invoked when the plan did
     not select a real installed workflow."""
@@ -1915,6 +1948,12 @@ def plan(ctx: RunContext) -> Result:
                 "software.verify, or content.structured with the correct evidence."
             )
             continue
+        unproduced = _unproduced_deliverables(tasks)
+        if unproduced:
+            feedback = "\n\nYour plan was rejected: " + "; ".join(
+                f"the package {title!r} lists {f!r} but no other task makes a file of that name or type" for title, f in unproduced
+            ) + ". Add the task that really produces each file (a render step for a video, an export for a model), or remove the file from the package."
+            continue
         _repair_single_unwired_control(tasks)
         if _attempt >= 1:  # second and last try: an unwired edge must not cost the ticket, the data is carried instead
             _wire_unwired_producers(tasks)
@@ -1959,9 +1998,22 @@ def plan(ctx: RunContext) -> Result:
         tasks = _with_review(ctx, tasks)
         try:  # every task receives the approved skills of its capability: the use of a skill no longer depends on the model's choice
             from .. import capability_engine
+            from .. import product as _product
 
-            attached = capability_engine.attach_skills(getattr(ctx.settings, "home", None), tasks)
+            plan_domain = str(((ans.get("blueprint") or {}).get("domain")) or _product._infer_domain(request, tasks) or "")
+            skills_trace: list[dict[str, Any]] = []
+            attached = capability_engine.attach_skills(getattr(ctx.settings, "home", None), tasks, domain=plan_domain, trace=skills_trace)
             selected_skills = list(dict.fromkeys([*selected_skills, *attached]))
+            from ..events import EventBus as _SkillBus
+
+            dropped = {x["skill"] for x in skills_trace}
+            selected_skills = [x for x in selected_skills if x not in dropped]
+            if skills_trace:  # traceable: which skills were kept out of this plan and why
+                try:
+                    _SkillBus(ctx.artifacts.store).emit("skills.excluded", f"{len(skills_trace)} competence(s) non retenue(s) pour ce plan ({plan_domain or 'domaine inconnu'})",
+                                                       ticket_id=ctx.task.ticket_id, task_id=getattr(ctx.task, "id", None), data={"domain": plan_domain, "excluded": skills_trace[:30]})
+                except Exception:
+                    pass
         except Exception:
             pass
         task_capabilities = [str(t.get("capability") or "") for t in tasks]
@@ -2099,6 +2151,8 @@ def plan(ctx: RunContext) -> Result:
                 "plan_warnings": hierarchy_warnings,
             })
             log += f"; hierarchy: {len(decomposition.get('subgoals') or [])} sous-objectif(s), {len(decomposition.get('criteria') or [])} critère(s) vérifiable(s)"
+            if hierarchy_warnings:
+                log += f"; {len(hierarchy_warnings)} avertissement(s) de complétion automatique"
         (plan_ledger.record_result(_store, _attempt) if not ctx.params.get("_no_model_probe") else None)
         _mem = (plan_memory.remember(_store, request, raw_ans, ctx.task.ticket_id, reused["id"] if reused else None, len(attachments)) if not ctx.params.get("_no_model_probe") else None)
         if check_doubts:

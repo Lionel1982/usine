@@ -89,7 +89,7 @@ pytest -q
 ruff check src tests
 ```
 
-## Public scoreboard — 26 December 2026
+## Public scoreboard — 26 December 2026 (evening)
 
 We separate **execution** from **success**.
 
@@ -100,22 +100,32 @@ Here is the honest public snapshot from the local reference workspace:
 
 | Signal | Value | Read it as |
 |---|---:|---|
-| Test suite — GitHub Actions, Windows, Python 3.11 | **2,123 passed, 64 skipped** | The current public snapshot builds and tests cleanly |
-| Production tickets recorded | **310** | Real missions, not marketing demos |
-| Technically `done` tickets | 70 | Execution finished; not a conformance claim |
-| Goal Ledgers / evaluable Progress Ledgers | 216 / 113 | An explicit requirement and progress trail exists |
-| Required criteria satisfied | **52 / 602 (8.6 %)** | Where the hard quality gap is |
+| Test suite | **2,444 tests collected** | The CI badge tracks the latest snapshot; the previous run passed 2,123 tests with 64 skipped |
+| Production tickets recorded | **376** | Real missions, not marketing demos |
+| Technically `done` tickets | 71 | Execution finished; not a conformance claim |
+| Goal Ledgers / evaluable Progress Ledgers | 287 / 177 | An explicit requirement and progress trail exists |
+| Required criteria satisfied | **52 / 734 (7.1 %)** | Where the hard quality gap is |
 | Tickets with all required criteria satisfied | **0** | This is the North Star |
 | `production succeeded` | **0** | The only number we will not round up |
-| Recorded tasks / runs | 3,667 / 9,959 | This is a working production system, with real logs |
+| Recorded tasks / runs | 4,744 / 10,264 | This is a working production system, with real logs |
 | End-to-end bench coverage | 53 requests across 10 families | Images, 2D/3D, audio, video, games, data, adversarial and 3D-sculpt cases |
-| Component manifests in the public snapshot | 41 | Models, agents, reviewers, tools and adapters |
+| Component manifests in the public snapshot | 47 | Models, agents, reviewers, tools and adapters |
 
 **The active problem is no longer "can it orchestrate?" It is "can it finish a real production and prove it is good?"**
 
 That gap is the project. It is also why this is an interesting place to contribute.
 
 See the [public production snapshot](docs/public-snapshot-2026-12-26.md) for definitions, provenance and caveats.
+
+### New in this evening's snapshot
+
+- **Audio analysis and comparison** — `audio.analyze` and `audio.compare` measure real files instead of guessing.
+- **Stem separation** — `audio.stems` via local Demucs.
+- **Local voice cloning** — optional `audio.voice` engine, explicit request only, with licensing conditions documented.
+- **Character rigging** — Mixamo-named skeleton and skin weights reused from Creation Studio.
+- **Model-free image checks** — checkerboard, sheet, blur, background, alpha and size diagnostics.
+- **Step detail and timing analytics** — see what a step really does and where generation time goes.
+- **Deliverable guard** — a file offered for delivery must have a producing task.
 
 ## What we are building next
 

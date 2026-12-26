@@ -1422,7 +1422,7 @@ async function tickets(arg, arg2, tab) {
   if (active === "code") {
     body = `${filterBar(true)}<div id="code-cards"><div class="empty"><span class="spin"></span> Lecture des tickets de code…</div></div>`;
   } else if (active === "produits") {
-    body = `<div id="recent-products"><div class="card empty"><span class="spin"></span> Lecture des derniers produits…</div></div>`;
+    body = `<div id="recent-products"><div class="card empty"><span class="spin"></span> Lecture des derniers produits…</div></div><div id="timing-panel"></div>`;
   } else if (active === "decoupages") {
     body = `<div id="ticket-tree"><div class="empty"><span class="spin"></span> Lecture des découpages…</div></div>`;
   } else if (active === "archives") {
@@ -1508,6 +1508,22 @@ function rpDeliveryRow(x) {
     <a href="#/tickets/${esc(x.ticket_id)}" class="small rp-ticket-link">Ticket →</a>
     <a href="${esc(x.url)}" target="_blank" rel="noopener" class="button small primary">Ouvrir</a>
   </div>`;
+}
+
+// 26/12 : « Temps de génération » (GET /api/timing) : médiane / p90 / max par étape et par ticket, avec la version d'usine.
+const fmtSec = (x) => (x == null ? "—" : x < 90 ? `${Math.round(x)} s` : x < 5400 ? `${Math.round(x / 60)} min` : `${(x / 3600).toFixed(1)} h`);
+async function drawTiming() {
+  const host = $("#timing-panel"); if (!host) return;
+  host.innerHTML = `<div class="card empty"><span class="spin"></span> Calcul des temps de génération…</div>`;
+  let d;
+  try { d = await api("/api/timing?since=" + encodeURIComponent(new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10))); }
+  catch (e) { if (isStale(e)) return; host.innerHTML = `<div class="card empty">Temps de génération indisponibles : ${esc(String(e.message || e))}</div>`; return; }
+  const stageRows = (d.by_stage || []).map((r) => `<tr><td>${esc(r.label)}</td><td>${r.n}</td><td>${fmtSec(r.median)}</td><td>${fmtSec(r.mean)}</td><td>${fmtSec(r.p90)}</td><td>${fmtSec(r.max)}</td></tr>`).join("");
+  const tk = (d.by_ticket || []).slice(0, 15).map((t) => `<tr><td><a href="#/tickets/${esc(t.ticket)}">${esc((t.title || t.ticket).slice(0, 60))}</a></td><td>${fmtSec(t.compute_s)}</td><td>${fmtSec(t.wall_s)}</td><td>${fmtSec(t.wait_s)}</td><td>${fmtSec(t.first_plan_s)}</td><td>${fmtSec(t.four_views_s)}</td><td>${fmtSec(t.to_3d_s)}</td><td class="small">${esc((t.versions || []).slice(-1)[0] || "")}</td></tr>`).join("");
+  host.innerHTML = `<div class="card"><h2>Temps de génération <span class="small muted">(14 derniers jours · ${d.n_runs} calculs réussis · ${d.n_tickets} tickets · versions ${esc((d.versions || [])[0] || "?")} → ${esc((d.versions || []).slice(-1)[0] || "?")})</span></h2>
+    <table><thead><tr><th>Étape</th><th>n</th><th>médiane</th><th>moyenne</th><th>p90</th><th>max</th></tr></thead><tbody>${stageRows || `<tr><td colspan="6" class="muted">Aucun calcul réussi sur la période.</td></tr>`}</tbody></table>
+    <h3 style="margin-top:14px">Par ticket <span class="small muted">(calcul cumulé · durée murale · attente · jusqu'au plan · aux 4 vues · à la 3D · version)</span></h3>
+    <table><thead><tr><th>Ticket</th><th>Calcul</th><th>Mur</th><th>Attente</th><th>1er plan</th><th>4 vues</th><th>3D</th><th>Version</th></tr></thead><tbody>${tk}</tbody></table></div>`;
 }
 
 async function drawRecentProducts(project = "") {
@@ -1966,7 +1982,7 @@ function webCard(rows) {
 
 // ------------------------------------------------------------------ 18/12 (the owner): combined view of the versions, drag and drop
 // A KIND of thing to drop (today only « contrôleur ») comes from the server (usine/attach.py): the screen draws whatever it lists.
-const dnd = { current: null, prods: {} };
+const dnd = { current: null, prods: {}, popMin: true }; // 22/12 : le carré des contrôleurs est réduit par défaut (accessoire)
 
 const attChip = (a) => `<div class="att" title="${esc(a.text || a.agent)}">◈ ${esc(a.agent)}${a.text ? ` : ${esc(a.text.slice(0, 60))}` : ""}</div>`;
 
@@ -2016,12 +2032,12 @@ function ctxMenu(x, y, items) {
   document.getElementById("ctx")?.remove();
   const m = document.createElement("div");
   m.id = "ctx"; m.className = "ctx";
-  m.innerHTML = items.map((it, i) => it === "-" ? `<hr>` : `<button data-i="${i}">${esc(it.label)}</button>`).join("");
+  m.innerHTML = items.map((it, i) => it === "-" ? `<hr>` : it.head ? `<div class="ctx-head">${esc(it.label)}${it.sub ? `<div class="small off">${esc(it.sub)}</div>` : ""}</div>` : `<button data-i="${i}" ${it.disabled ? "disabled" : ""} ${it.title ? `title="${esc(it.title)}"` : ""}>${esc(it.label)}${it.note ? `<span class="ctx-note">${esc(it.note)}</span>` : ""}</button>`).join("");
   document.body.appendChild(m);
   m.style.left = `${Math.min(x, innerWidth - m.offsetWidth - 6)}px`; m.style.top = `${Math.min(y, innerHeight - m.offsetHeight - 6)}px`;
   const close = () => { m.remove(); removeEventListener("click", close); removeEventListener("scroll", close, true); removeEventListener("keydown", esc_); };
   const esc_ = (e) => { if (e.key === "Escape") close(); };
-  m.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { const it = items[Number(b.dataset.i)]; close(); it.run(); }));
+  m.querySelectorAll("button:not([disabled])").forEach((b) => b.addEventListener("click", () => { const it = items[Number(b.dataset.i)]; close(); it.run(); }));
   setTimeout(() => { addEventListener("click", close); addEventListener("scroll", close, true); addEventListener("keydown", esc_); }, 0);
 }
 
@@ -2062,15 +2078,46 @@ function wireDnd(root, ticketOf, after) {
       const what = dnd.current; dnd.current = null;
       if (what) attachTo(n, what);
     });
-    n.addEventListener("contextmenu", (e) => {
+    n.addEventListener("contextmenu", async (e) => {
       e.preventDefault(); e.stopPropagation();
-      const isStep = !n.dataset.artifact;
-      ctxMenu(e.clientX, e.clientY, [
-        { label: isStep ? "✎ Commenter cette étape" : "✎ Commenter cette production", run: () => commentOn(ticketOf(n), isStep ? { task: n.dataset.task, title: n.querySelector(".title")?.textContent || "Étape", notes: (window.__notes || {})[n.dataset.task] } : { artifact: n.dataset.artifact, notes: (window.__notes || {})[n.dataset.artifact] }, after) },
+      const isStep = !n.dataset.artifact, x = e.clientX, y = e.clientY;
+      const controllers = () => ctxMenu(x, y, [{ head: true, label: "Ajouter un contrôleur", sub: "Il s'occupe de cet élément dès que tu valides" }, "-", ...agents().map((a) => ({ label: `◈ ${a.label}`, run: () => attachTo(n, { kind: a.kind, agent: a.agent, label: a.klabel }) }))]);
+      if (!isStep) {
+        ctxMenu(x, y, [
+          { label: "✎ Commenter cette production", run: () => commentOn(ticketOf(n), { artifact: n.dataset.artifact, notes: (window.__notes || {})[n.dataset.artifact] }, after) },
+          { label: "Ouvrir le fichier", run: () => window.open(n.href, "_blank") },
+          "-",
+          { label: "◈ Ajouter un contrôleur…", run: controllers },
+        ]);
+        return;
+      }
+      // 22/12 (the owner : « le menu contextuel ne sert pas à grand chose ») : what the step really does, then what can be done to it
+      const sd = await softApi(`/api/tasks/${n.dataset.task}/detail`);
+      const tid = ticketOf(n);
+      const go = () => { if (!n.classList.contains("sel")) n.click(); };
+      if (!sd) {
+        ctxMenu(x, y, [{ label: "Voir le détail de l'étape", run: () => n.click() }, "-", { label: "◈ Ajouter un contrôleur…", run: controllers }]);
+        return;
+      }
+      const t = sd.task, nw = sd.now, act = Object.fromEntries(sd.actions.map((a) => [a.id, a]));
+      const since = nw.since ? sdSec((Date.now() - new Date(nw.since).getTime()) / 1000) : "";
+      const head = nw.running ? `En cours · ${nw.component || "?"}${nw.model ? ` · ${nw.model}` : ""} · ${since}` : (SD_STATUS[t.status] || t.status) + (nw.waiting ? ` : ${fr(nw.waiting)}`.slice(0, 80) : "");
+      const sub = nw.running ? (nw.calls_totals.n ? `${nw.calls_totals.n} appels · ${sdNum(nw.calls_totals.tokens_out)} jetons écrits · essai ${t.attempts}/${t.max_attempts}` : `essai ${t.attempts}/${t.max_attempts} · aucun appel au modèle encore`) : `${sd.runs.length} essai(s)${sd.runs.length && sd.runs[sd.runs.length - 1].error ? ` · dernier échec : ${fr(sd.runs[sd.runs.length - 1].error).slice(0, 70)}` : ""}`;
+      const ctx = { taskId: t.id, ticketId: tid, title: t.title, ticketPaused: sd.ticket?.status === "paused", after, notes: sd.notes };
+      const item = (id, label) => ({ label, disabled: !act[id]?.enabled, title: act[id]?.enabled ? act[id].hint : act[id]?.why, note: act[id]?.enabled ? "" : "indisponible", run: () => stepAct(id, ctx).catch((er) => { if (er?.name !== "StaleNavigation") console.error(er); }) });
+      ctxMenu(x, y, [
+        { head: true, label: head, sub },
         "-",
-        ...agents().map((a) => ({ label: `◈ ${a.label}`, run: () => attachTo(n, { kind: a.kind, agent: a.agent, label: a.klabel }) })),
+        { label: "Voir ce qui se passe", run: go },
+        { label: "✎ Donner une consigne", run: () => stepAct("note", ctx) },
         "-",
-        isStep ? { label: "Voir le détail de l'étape", run: () => n.click() } : { label: "Ouvrir le fichier", run: () => window.open(n.href, "_blank") },
+        item("retry", "↺ Relancer l'étape"),
+        item("skip", "⏭ Sauter l'étape"),
+        item("cancel", "✕ Abandonner l'étape"),
+        item("pause", act.pause?.label || "Suspendre la demande"),
+        "-",
+        { label: "✎ Commenter cette étape", run: () => commentOn(tid, { task: n.dataset.task, title: n.querySelector(".title")?.textContent || "Étape", notes: (window.__notes || {})[n.dataset.task] }, after) },
+        { label: "◈ Ajouter un contrôleur…", run: controllers },
       ]);
     });
   });
@@ -2329,6 +2376,8 @@ async function ticketView(id) {
     if (view.tasks.some((x) => x.id === wantedTask)) state.selectedTask = wantedTask;
   }
   const sel = view.tasks.find((x) => x.id === state.selectedTask);
+  const sd = sel ? await softApi(`/api/tasks/${sel.id}/detail`) : null;
+  const panelScroll = document.querySelector(".panel")?.scrollTop || 0;
   const done = live.filter((x) => x.status === "succeeded").length;
   dnd.prods = {}; window.__notes = d.notes || {};
   const openDecisions = d.decisions.filter((x) => x.status === "open").map((x) => ({ ...x, ticket_title: t.title }));
@@ -2409,7 +2458,7 @@ async function ticketView(id) {
             }).join("")}</div></div>`).join("") || `<div class="empty">Aucune tâche.</div>`}
         </div></div>
       </div>
-      <div class="panel">${sel ? taskPanel(sel, runsByTask[sel.id] || [], d) : steps(view, runsByTask)}</div>
+      <div class="panel">${sel ? taskPanel(sel, runsByTask[sel.id] || [], d, sd) : steps(view, runsByTask)}</div>
     </div>`;
   } else if (ttab === "historique") {
     bodyHtml = `${goalFold}${reviewHtml ? `<details class="fold" data-key="ticket-review-${esc(id)}" ${OPEN_DETAILS.has(`ticket-review-${id}`) ? "open" : ""}><summary><b>Relecture et verdicts</b></summary>${reviewHtml}</details>` : ""}${productionsHtml}${eventsHtml}${webCard(d.web)}`;
@@ -2425,6 +2474,11 @@ async function ticketView(id) {
   if (proofPromise) proofPromise.then((p) => { if (!p) { PROOF_CACHE.set(id, { v: proofData, t: 0, busy: false }); return; } PROOF_CACHE.set(id, { v: p, t: Date.now(), busy: false }); const slot = document.getElementById("proof-slot"); if (slot && location.hash.includes(id)) slot.innerHTML = buildProof(p); });
   drawEdges(view.tasks);
   wireDnd(document, () => id, () => ticketView(id));
+  if (panelScroll) { const pn = document.querySelector(".panel"); if (pn) pn.scrollTop = panelScroll; }
+  document.querySelectorAll("[data-step-act]").forEach((b) => b.addEventListener("click", () => {
+    stepAct(b.dataset.stepAct, { taskId: sel.id, ticketId: id, title: sel.title, ticketPaused: t.status === "paused", after: () => ticketView(id), notes: sd?.notes }).catch((e) => { if (e?.name !== "StaleNavigation") console.error(e); });
+  }));
+  document.querySelectorAll("[data-goto]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); state.selectedTask = a.dataset.goto; ticketView(id); }));
   $("#old-plan")?.addEventListener("click", () => { state.showOld = !state.showOld; ticketView(id); });
   document.querySelectorAll(".node, .step").forEach((n) => n.addEventListener("click", (e) => {
     if (e.target.closest("a")) return;
@@ -2555,7 +2609,102 @@ function reviewCard(d) {
   return `<div class="card"><h3>Relecture</h3>${verdicts}${opinions}${toJudge}</div>`;
 }
 
-function taskPanel(x, runs, d) {
+// 22/12 (the owner : « voir des choses plus précises sur ce qui est en cours, ce qui se fait vraiment, sur quoi je pourrai agir ») :
+// the panel of a step reads /api/tasks/<id>/detail (model calls, live log, tries, neighbours, files, remarks) and offers the actions
+// the engine really allows, each with the reason when it does not.
+const SD_STATUS = { running: "en cours", succeeded: "faite", failed: "échec", blocked: "bloquée", cancelled: "annulée", ready: "prête", pending: "en attente", waiting_decision: "attend ta réponse" };
+const sdSec = (s) => (s == null ? "—" : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+const sdNum = (n) => (n == null ? "—" : Number(n) >= 1000 ? `${(Number(n) / 1000).toFixed(1)} k` : String(Math.round(Number(n))));
+const sdKb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} Mo` : n >= 1024 ? `${Math.round(n / 1024)} Ko` : `${n} o`);
+const sdStep = (s) => `<a href="#" class="sd-link" data-goto="${esc(s.id)}"><span class="sd-dot s-${esc(s.status)}"></span>${esc(titreFr(s.title))} <span class="off">· ${esc(SD_STATUS[s.status] || s.status)}</span></a>`;
+
+function stepActions(sd) {
+  return `<div class="sd-actions">${sd.actions.map((a) => `<button class="${a.id === "cancel" ? "danger" : a.id === "note" ? "primary" : ""}" data-step-act="${a.id}" ${a.enabled ? "" : "disabled"} title="${esc(a.enabled ? a.hint : a.why)}">${esc(a.label)}</button>`).join("")}</div>
+    ${sd.actions.filter((a) => !a.enabled && a.why).map((a) => `<div class="small off">${esc(a.label)} : ${esc(a.why)}</div>`).join("")}`;
+}
+
+function stepNow(sd) {
+  const n = sd.now, t = sd.task, tot = n.calls_totals;
+  const since = n.since ? (Date.now() - new Date(n.since).getTime()) / 1000 : null;
+  const lastCall = n.calls[n.calls.length - 1];
+  const rows = [];
+  if (n.running) {
+    rows.push(["Qui travaille", `${esc(n.component || "?")}${n.model ? ` · modèle <b>${esc(n.model)}</b>` : ""}`]);
+    rows.push(["Depuis", `${sdSec(since)} (essai ${t.attempts} sur ${t.max_attempts})`]);
+    if (n.progress?.total) rows.push(["Avancement", `${n.progress.done ?? 0} sur ${n.progress.total}${n.progress.step ? ` (${esc(n.progress.step)})` : ""}`]);
+    rows.push(["Appels au modèle", tot.n ? `${tot.n} · ${sdNum(tot.tokens_in)} jetons lus, ${sdNum(tot.tokens_out)} écrits · ${sdSec(tot.seconds)} de calcul${tot.load_s > 5 ? ` dont ${sdSec(tot.load_s)} à charger le modèle` : ""}${tot.failed ? ` · <span class="err-t">${tot.failed} raté(s) ou coupé(s)</span>` : ""}` : "aucun encore depuis le début de cet essai"]);
+    if (lastCall) rows.push(["Dernier appel", `${esc(lastCall.role)} · ${sdSec(lastCall.seconds)} · ${sdNum(lastCall.tokens_out)} jetons écrits${lastCall.ok ? "" : ` · <span class="err-t">${esc(fr(lastCall.error || "échec"))}</span>`}${lastCall.cut ? ` · <span class="err-t">réponse coupée</span>` : ""}`]);
+  } else if (n.waiting) {
+    rows.push(["Elle attend", esc(fr(n.waiting))]);
+  } else {
+    rows.push(["État", `${esc(SD_STATUS[t.status] || t.status)}${t.reason ? ` · ${esc(fr(t.reason))}` : ""}`]);
+    if (n.component) rows.push(["Dernier composant", `${esc(n.component)}${n.model ? ` · ${esc(n.model)}` : ""}`]);
+  }
+  const log = (n.live_log || "").trim().split("\n").slice(-14).join("\n");
+  return `<div class="sd-now"><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+    ${log ? `<div class="small off" style="margin-top:6px">Ce que l'étape dit en ce moment</div><pre class="sd-log">${esc(fr(log))}</pre>` : n.running ? `<div class="small off">Pas de ligne de journal en direct pour cet essai (les composants lancés avant la mise à jour n'en écrivent pas).</div>` : ""}</div>`;
+}
+
+function stepRuns(sd) {
+  if (!sd.runs.length) return `<div class="empty small">Pas encore lancée.</div>`;
+  const one = (r, i) => `<div class="sd-run">
+    <div class="spread"><b>${esc(r.component)}</b>${pill(r.status)}</div>
+    <div class="small off">${esc(when(r.started_at))} · ${sdSec(r.seconds)}${r.llm_calls ? ` · ${r.llm_calls} appels · ${sdNum(r.tokens_out)} jetons écrits` : ""}</div>
+    ${r.error ? `<div class="small err-t" style="margin-top:4px">${esc(fr(r.error)).slice(0, 700)}</div>` : ""}
+    ${r.log_tail ? `<details data-key="sd-log-${esc(r.id)}" ${OPEN_DETAILS.has(`sd-log-${r.id}`) ? "open" : i === 0 && r.status === "failed" ? "open" : ""}><summary class="small muted">Journal de cet essai</summary><pre class="sd-log">${esc(fr(r.log_tail))}</pre></details>` : ""}</div>`;
+  const all = sd.runs.slice().reverse();
+  return all.slice(0, 4).map(one).join("") + (all.length > 4 ? `<details data-key="sd-old-${esc(sd.task.id)}" ${OPEN_DETAILS.has(`sd-old-${sd.task.id}`) ? "open" : ""}><summary class="small muted">${all.length - 4} essai(s) plus ancien(s)</summary>${all.slice(4).map(one).join("")}</details>` : "");
+}
+
+function stepPanelHtml(x, sd) {
+  const t = sd.task;
+  const st = SD_STATUS[t.status] || t.status;
+  const notes = sd.notes.map((n) => `<div class="small"><span class="pill">remarque</span> ${esc(n.text)}</div>`).join("");
+  const atts = sd.attachments.map((a) => `<div class="small"><span class="pill">${esc(a.kind || "contrôleur")}</span> ${esc(a.agent || "")} ${a.text ? `<span class="muted">· ${esc(a.text)}</span>` : ""}</div>`).join("");
+  const evs = sd.events.slice().reverse().slice(0, 12).map((e) => `<div class="ev"><time>${esc(new Date(e.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}</time><div>${say({ type: e.type, summary: e.summary, data: e.data })}</div></div>`).join("");
+  return `<div class="card sd" data-sd="${esc(x.id)}"><div class="spread"><h2>${esc(titreFr(x.title))}</h2><button class="ghost" id="close-task">Retour au déroulé</button></div>
+    <div class="row" style="margin:-4px 0 8px">${cap(x.capability)}<span class="pill s-${esc(t.status)}">${esc(st)}</span></div>
+    <h3>En ce moment</h3>${stepNow(sd)}
+    <h3 style="margin-top:14px">Agir sur cette étape</h3>${stepActions(sd)}
+    <h3 style="margin-top:14px">Ses essais (${sd.runs.length})</h3>${stepRuns(sd)}
+    <h3 style="margin-top:14px">Enchaînement</h3>
+    <div class="small"><span class="off">Attend</span> ${sd.depends_on.length ? sd.depends_on.map(sdStep).join(" · ") : "rien : peut démarrer tout de suite"}</div>
+    <div class="small" style="margin-top:4px"><span class="off">Débloque</span> ${sd.dependents.length ? sd.dependents.map(sdStep).join(" · ") : "rien (dernière étape de sa branche)"}</div>
+    ${sd.artifacts.length || sd.files.length ? `<h3 style="margin-top:14px">Ce qu'elle a produit</h3>
+      ${sd.artifacts.slice(0, 12).map((a) => `<div class="small"><a href="/artifacts/${esc(a.id)}" target="_blank">${esc(a.name)}</a> <span class="off">· ${esc(a.kind)} · ${sdKb(a.size)}${a.version > 1 ? ` · v${a.version}` : ""}</span></div>`).join("")}
+      ${sd.artifacts.length > 12 ? `<div class="small off">… et ${sd.artifacts.length - 12} autres (voir « Productions » plus bas)</div>` : ""}
+      ${sd.files.length ? `<div class="small off" style="margin-top:4px">Fichiers touchés : ${sd.files.slice(0, 14).map(esc).join(", ")}${sd.files.length > 14 ? "…" : ""}</div>` : ""}` : ""}
+    ${notes || atts ? `<h3 style="margin-top:14px">Consignes et contrôleurs</h3>${notes}${atts}` : ""}
+    ${evs ? `<details data-key="sd-ev-${esc(x.id)}" ${OPEN_DETAILS.has(`sd-ev-${x.id}`) ? "open" : ""} style="margin-top:12px"><summary class="small muted">Historique de l'étape</summary><div class="timeline">${evs}</div></details>` : ""}
+    <details data-key="sd-tech-${esc(x.id)}" ${OPEN_DETAILS.has(`sd-tech-${x.id}`) ? "open" : ""} style="margin-top:8px"><summary class="small muted">Détails techniques</summary>
+      <dl class="kv"><dt>Créée par</dt><dd>${esc(t.created_by)}</dd>${t.excluded.length ? `<dt>Écartés</dt><dd>${t.excluded.map(esc).join(", ")}</dd>` : ""}${sd.outputs_keys.length ? `<dt>Sorties</dt><dd>${sd.outputs_keys.map(esc).join(", ")}</dd>` : ""}</dl>
+      ${Object.keys(x.inputs || {}).length ? `<pre>${esc(JSON.stringify(x.inputs, null, 1).slice(0, 2500))}</pre>` : ""}</details></div>`;
+}
+
+// the one place where the actions of a step are carried out (panel buttons and right-click menu)
+async function stepAct(act, { taskId, ticketId, title, runningTicket, ticketPaused, after, notes }) {
+  const name = titreFr(title);
+  if (act === "note") {
+    const text = await commentDialog({ title: name, sub: "Consigne pour cette étape : tous les modèles de la demande la liront à leur prochain appel", notes });
+    if (!text) return;
+    const sent = await api(`/api/tickets/${ticketId}`, { action: "comment", text, task: taskId });
+    if (sent.followup) { toast("Consigne envoyée : la version suivante démarre"); location.hash = `#/versions/${sent.followup.id}`; return; }
+    toast("Consigne envoyée à l'usine"); return after();
+  }
+  if (act === "retry") { await api(`/api/tasks/${taskId}`, { action: "retry", reset: true }); toast("Étape relancée"); return after(); }
+  if (act === "skip") {
+    if (!confirm(`Sauter « ${name} » ?\n\nElle sera marquée faite sans être lancée ; les étapes suivantes continuent.`)) return;
+    await api(`/api/tasks/${taskId}`, { action: "skip" }); toast("Étape sautée"); return after();
+  }
+  if (act === "cancel") {
+    if (!confirm(`Abandonner « ${name} » ?\n\nLes étapes qui en dépendent seront bloquées. Tu pourras la relancer ensuite.`)) return;
+    await api(`/api/tasks/${taskId}`, { action: "cancel" }); toast("Étape abandonnée"); return after();
+  }
+  if (act === "pause") { await api(`/api/tickets/${ticketId}`, { action: ticketPaused ? "resume" : "pause" }); toast(ticketPaused ? "La demande reprend" : "La demande est suspendue"); return after(); }
+}
+
+function taskPanel(x, runs, d, sd) {
+  if (sd) return stepPanelHtml(x, sd);
   const arts = d.artifacts.filter((a) => a.task_id === x.id);
   const deps = x.depends_on.map((id) => d.tasks.find((t) => t.id === id)?.title || id);
   const st = taskState(x, d, Object.fromEntries([[x.id, runs]]));

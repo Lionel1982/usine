@@ -45,6 +45,7 @@ from . import (
     review,
     selfheal,
     skills,
+    step_detail,
     structure,
     tracking,
     workspace,
@@ -2014,6 +2015,12 @@ class Api:
         except KeyError as e:
             raise ValueError(str(e.args[0] if e.args else e)) from e
 
+    def timing(self, since: str = "", ticket: str = "") -> dict[str, Any]:
+        """GET /api/timing : temps de génération par étape, composant et ticket, avec la version d'usine (lecture seule)."""
+        from . import timing_stats
+
+        return timing_stats.report(self.u.store, since=since, ticket=ticket)
+
     def recent_products(self, limit: int = 48, project: str = "") -> dict[str, Any]:
         """GET /api/recent-products : le récap des derniers médias et livrables globaux.
 
@@ -2920,7 +2927,13 @@ class Api:
                 return {"new_attempt": _dump(self._new_attempt(task.ticket_id)), "of": task.ticket_id}
         if a == "cancel":
             return _dump(self.u.engine.cancel_task(task_id, by="web"))
+        if a == "skip":
+            return _dump(step_detail.skip(self.u.engine, task_id, by="web"))
         raise ValueError(f"unknown action {a!r}")
+
+    def task_detail(self, task_id: str) -> dict[str, Any]:
+        """GET /api/tasks/<id>/detail (22/12): what a step does now, what it did, and what can be done about it."""
+        return step_detail.build(self.u.store, self.u.registry, self.u.settings.home, task_id)
 
     def decide(self, did: str, body: dict[str, Any]) -> Any:
         choice = body.get("choice")
@@ -3037,6 +3050,7 @@ ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("GET", re.compile(r"^/api/capability-audit$"), "capability_metadata_audit"),
     ("GET", re.compile(r"^/api/tickets/(?P<tid>[\w-]+)/project$"), "project_view"),
     ("POST", re.compile(r"^/api/tickets/(?P<tid>[\w-]+)$"), "ticket_action"),
+    ("GET", re.compile(r"^/api/tasks/(?P<task_id>[\w-]+)/detail$"), "task_detail"),
     ("POST", re.compile(r"^/api/tasks/(?P<task_id>[\w-]+)$"), "task_action"),
     ("POST", re.compile(r"^/api/decisions/(?P<did>[\w-]+)$"), "decide"),
     ("GET", re.compile(r"^/api/components$"), "components"),
@@ -3112,6 +3126,7 @@ ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("GET", re.compile(r"^/api/hot$"), "hot_status"),
     ("POST", re.compile(r"^/api/hot/rollback$"), "hot_rollback"),
     ("GET", re.compile(r"^/api/recent-products$"), "recent_products"),
+    ("GET", re.compile(r"^/api/timing$"), "timing"),
     ("GET", re.compile(r"^/api/apps/status$"), "app_status"),
     ("POST", re.compile(r"^/api/apps/(?P<project>[\w.-]+)/requests$"), "app_request"),
     ("GET", re.compile(r"^/api/apps/(?P<project>[\w.-]+)/requests/(?P<tid>[\w-]+)$"), "app_request_state"),
@@ -3192,6 +3207,9 @@ def make_handler(api: Api):
                         if name == "journal":
                             q = {k: v[0] for k, v in parse_qs(url.query).items()}
                             return self._json(api.journal(q.get("category", ""), q.get("actor", ""), int(q.get("limit") or 0)))
+                        if name == "timing":
+                            q = parse_qs(url.query)
+                            return self._json(api.timing(q.get("since", [""])[0], q.get("ticket", [""])[0]))
                         if name == "recent_products":
                             q = parse_qs(url.query)
                             return self._json(api.recent_products(int(q.get("limit", ["48"])[0] or 48), q.get("project", [""])[0]))

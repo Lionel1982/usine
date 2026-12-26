@@ -42,6 +42,24 @@ class SkillDoc(BaseModel):
         return {"name": self.name, "description": self.description, "version": self.version, "triggers": self.triggers, "tools": self.tools, "artifacts": self.artifacts, "status": self.status, "approved_by": self.approved_by, "approved_at": self.approved_at, "source_run": self.source_run}
 
 
+_ARTIFACT_DOMAINS = {  # what a skill produces tells which kind of work it belongs to; documents, images and zips are for everyone
+    "3d": {".glb", ".gltf", ".stl", ".obj", ".fbx", ".3mf", ".ply", ".blend"},
+    "audio": {".wav", ".mp3", ".flac", ".ogg", ".mid", ".midi"},
+    "video": {".mp4", ".webm", ".mov", ".mkv", ".avi"},
+}
+
+
+def bound_domains(doc: SkillDoc) -> set[str]:
+    """The domains a skill is bound to: 3d / audio / video when it produces such files or uses a 3d.* tool, empty (= transversal) otherwise."""
+    out: set[str] = set()
+    for name in doc.artifacts:
+        suffix = Path(str(name)).suffix.lower()
+        out |= {dom for dom, exts in _ARTIFACT_DOMAINS.items() if suffix in exts}
+    if any(str(t).startswith("3d.") for t in doc.tools):
+        out.add("3d")
+    return out
+
+
 def _parse_scalar(raw: str) -> Any:
     raw = raw.strip()
     if raw.startswith("[") or raw.startswith("{"):

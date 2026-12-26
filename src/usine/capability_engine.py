@@ -167,30 +167,61 @@ def plan_problems(res: capability_resolver.Resolution | None, tasks: list[dict[s
     return capability_resolver.verify_plan(res, tasks) if res is not None else []
 
 
-def attach_skills(home: Any, tasks: list[dict[str, Any]], extra: list[str] | None = None) -> list[str]:
+_DOMAIN_ALIASES = {"music": "audio", "sound": "audio", "son": "audio"}
+_CAPABILITY_DOMAINS = (("3d.", "3d"), ("media.audio", "audio"), ("media.video", "video"), ("content.video", "video"))
+
+
+def plan_domains(tasks: list[dict[str, Any]], domain: str | None = None) -> set[str]:
+    """The kinds of work a plan really does: its declared domain plus what its own steps need (a 3d.* step is 3D work)."""
+    out = {_DOMAIN_ALIASES.get(str(domain or "").lower(), str(domain or "").lower())} - {""}
+    for t in tasks:
+        cap = str(t.get("capability") or "")
+        out |= {dom for prefix, dom in _CAPABILITY_DOMAINS if cap.startswith(prefix)}
+    return out
+
+
+def attach_skills(home: Any, tasks: list[dict[str, Any]], extra: list[str] | None = None, domain: str | None = None,
+                  trace: list[dict[str, Any]] | None = None) -> list[str]:
     """Give every task the approved skills whose declared tools include the task's capability (plus the ones the planner chose).
-    Returns the names attached. The SKILL.md bodies are still loaded only when a step runs (progressive loading)."""
+    A skill bound to a domain (it produces 3D, audio or video files) goes only to a plan that does work of that domain: sharing
+    review.panel or deliver.package with a 3D skill is not a reason to put 3D instructions in an audio or 2D plan.
+    A skill left out is written in `trace` with the reason. Returns the names attached. The SKILL.md bodies are still loaded only
+    when a step runs (progressive loading)."""
     if not home:
         return []
     try:
         docs = skill_docs.list_all(home)
     except Exception:
         return []
+    wanted = plan_domains(tasks, domain)
     by_tool: dict[str, list[str]] = {}
+    left_out: dict[str, str] = {}
     for d in docs:
         if d.status != "approved":
+            continue
+        bound = skill_docs.bound_domains(d)
+        if bound and not (bound & wanted):
+            left_out[d.name] = f"skill bound to {sorted(bound)}, plan is {sorted(wanted) or 'unspecified'}"
             continue
         for tool in d.tools:
             by_tool.setdefault(tool, []).append(d.name)
     used: list[str] = []
     for t in tasks:
-        names = list(dict.fromkeys([*(extra or []), *by_tool.get(str(t.get("capability") or ""), [])]))
+        names = [n for n in dict.fromkeys([*(extra or []), *by_tool.get(str(t.get("capability") or ""), [])]) if n not in left_out]
+        if t.get("params") and t["params"].get("skills"):  # a skill the model picked for the wrong kind of work is dropped too
+            kept = [n for n in t["params"]["skills"] if n not in left_out]
+            if kept != t["params"]["skills"]:
+                t["params"] = {**t["params"], "skills": kept}
+                if not kept:
+                    t["params"].pop("skills")
         if not names:
             continue
         params = dict(t.get("params") or {})
         params["skills"] = list(dict.fromkeys([*(params.get("skills") or []), *names]))
         t["params"] = params
         used += names
+    if trace is not None:
+        trace.extend({"skill": n, "excluded": why} for n, why in sorted(left_out.items()))
     return list(dict.fromkeys(used))
 
 

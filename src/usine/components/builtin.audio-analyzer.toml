@@ -1,0 +1,19 @@
+id = "builtin.audio-analyzer"
+name = "Sound analyzer"
+kind = "script"
+description = "Measures what a sound file IS (tempo, key, spectrum, energy curve, silences, transitions, stereo). Measures only, with a reliability: a value that cannot be measured is null with a reason."
+[[capabilities]]
+name = "audio.analyze"
+description = "Analyse a sound file (music, voice, effect): inputs.file is an artifact id or a path. Returns tempo (BPM with candidates and reliability), key, level and dynamic range, spectrum bands, energy curve, silences and transitions, stereo, and a readable summary. Use it before reworking a track or to check what a generated music really is."
+quality = 0.8
+inputs = { type = "object", required = ["file"], properties = { file = { type = "string" } } }
+outputs = { type = "object", required = ["ok"], properties = { result = { type = "object" }, ok = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.audio_analysis:analyze"
+check = "usine.builtins.audio_analysis:check"
