@@ -101,9 +101,10 @@ class RetryUseless(GraphError):
 
 
 class Engine:
-    def __init__(self, store: Store, bus: EventBus | None = None):
+    def __init__(self, store: Store, bus: EventBus | None = None, home: Any = None):
         self.store = store
         self.bus = bus or EventBus(store)
+        self.home = home
         self._lock = threading.RLock()
         # ORCH-004: request intake is one atomic step (check for an identical active request and
         # create it), so two identical requests launched at the same moment cannot both win the race.
@@ -111,6 +112,35 @@ class Engine:
         self.request_enricher = None  # optional hook (text, project_id) -> (text, extra attachment ids); see evolutif.enrichisseur
 
     # ================================================================== requests and tickets
+
+    def _agent_event_data(self, task: Task) -> dict[str, str]:
+        """Champs d'identité d'agent pour les événements de run, sans jamais bloquer."""
+        if not self.home:
+            return {}
+        try:
+            from . import agent_profiles, agent_roster
+
+            params = task.params if isinstance(task.params, dict) else {}
+            agent_id = str(params.get("agent_id") or "").strip()
+            profile = None
+            if agent_id:
+                try:
+                    profile = agent_profiles.load_profile(self.home, agent_id)
+                except (KeyError, ValueError, OSError):
+                    profile = None
+            if profile is None:
+                profile = agent_roster.agent_for_task(self.home, task, create=False)
+            if not isinstance(profile, dict) or not str(profile.get("agent_id") or "").strip():
+                return {}
+            identity = agent_profiles.agent_identity(profile, home=self.home)
+            return {
+                "agent_id": str(profile.get("agent_id") or ""),
+                "agent_name": identity["name"],
+                "agent_role": identity["role"],
+            }
+        except Exception:
+            log.warning("identité d'agent indisponible pour la tâche %s", getattr(task, "id", "?"), exc_info=True)
+            return {}
 
     def create_request(
         self, text: str, project_id: str | None = None, source: str = "cli", author: str = "human", attachments: list[str] | None = None
@@ -1461,7 +1491,11 @@ class Engine:
             ticket_id=task.ticket_id,
             task_id=task_id,
             run_id=run.id,
-            data={"component": component_id, "version": component_version, "model": model, "reason": reason, "attempt": task.attempts, "title": task.title},
+            data={
+                "component": component_id, "version": component_version, "model": model,
+                "reason": reason, "attempt": task.attempts, "title": task.title,
+                **self._agent_event_data(task),
+            },
         )
         return run
 
@@ -1500,7 +1534,11 @@ class Engine:
                 ticket_id=task.ticket_id,
                 task_id=task.id,
                 run_id=run.id,
-                data={"component": run.component_id, "metrics": run.metrics, "artifacts": run.artifact_ids, "title": task.title},
+                data={
+                    "component": run.component_id, "metrics": run.metrics,
+                    "artifacts": run.artifact_ids, "title": task.title,
+                    **self._agent_event_data(task),
+                },
             )
             if new_tickets:
                 self.create_children(task.ticket_id, new_tickets, origin_task_id=task.id)
@@ -1575,7 +1613,11 @@ class Engine:
             ticket_id=task.ticket_id,
             task_id=task.id,
             run_id=run.id,
-            data={"component": run.component_id, "error": _short(error, 1000), "task_status": status, "title": task.title, "failure_kind": failure_kind},
+            data={
+                "component": run.component_id, "error": _short(error, 1000),
+                "task_status": status, "title": task.title, "failure_kind": failure_kind,
+                **self._agent_event_data(task),
+            },
         )
         self.bus.emit("task.status", reason, ticket_id=task.ticket_id, task_id=task.id, data={"to": status})
         self.refresh(task.ticket_id)

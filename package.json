@@ -13,14 +13,14 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/usine-plateforme.git"
+    "url": "git+https://github.com/Lionel1982/usine.git"
   },
   "keywords": [],
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/OWNER/usine-plateforme/issues"
+    "url": "https://github.com/Lionel1982/usine/issues"
   },
-  "homepage": "https://github.com/OWNER/usine-plateforme#readme",
+  "homepage": "https://github.com/Lionel1982/usine#readme",
   "dependencies": {
     "cytoscape": "^3.35.1",
     "cytoscape-fcose": "^2.2.0"

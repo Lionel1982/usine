@@ -364,14 +364,102 @@ def _step(step_id: str, title: str, state: str, detail: str = "", **extra: Any) 
     return {"id": step_id, "title": title, "state": state, "detail": detail, **extra}
 
 
+def _howto(
+    steps: list[str], primary: dict[str, Any], validation: str,
+    current_step: int | None = None, blocked: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "steps": [str(step) for step in steps],
+        "primary": primary,
+        "validation": str(validation),
+        "current_step": current_step,
+        "blocked": blocked,
+    }
+
+
+def _link_primary(label: str, href: str) -> dict[str, Any]:
+    return {"label": label, "kind": "link", "href": href}
+
+
+def _prefill_primary(label: str, domain: dict[str, Any] | None) -> dict[str, Any] | None:
+    starter = domain.get("starter") if domain else None
+    if domain and domain.get("state") == "disponible" and starter and starter.get("prompt"):
+        return {
+            "label": label, "kind": "prefill",
+            "domain_id": str(domain["id"]), "prompt": str(starter["prompt"]),
+        }
+    return None
+
+
+def _domain_blocked(domain: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not domain or domain.get("state") == "disponible":
+        return None
+    title = str(domain.get("title") or domain.get("id") or "cette piste")
+    reason = str(domain.get("reason") or "aucun fournisseur utilisable pour l’instant.")
+    if domain.get("state") == "non_verifie":
+        return {
+            "reason": f"« {title} » n’a pas encore été vérifiée : {reason}",
+            "unblock": "Lancer l’analyse de l’environnement dans le parcours.",
+            "href": "#/parcours",
+        }
+    return {
+        "reason": f"« {title} » n’est pas prête : {reason}",
+        "unblock": "Vérifier ou connecter un fournisseur pour cette piste dans Compétences.",
+        "href": "#/components",
+    }
+
+
 def _chapters(
     hw: dict[str, Any], registry: Any, inventory: dict[str, Any] | None, choice: dict[str, Any],
     chosen: dict[str, Any] | None, brain: dict[str, Any], result: dict[str, Any] | None,
     results: list[dict[str, Any]] | None = None,
+    domains: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     scanned = inventory is not None
     n_components = len(getattr(registry, "components", {}) or {})
     ready_domains = choice.get("_ready_domains", 0)
+    all_domains = list(domains or ([] if chosen is None else [chosen]))
+
+    def pick_ready(preferred: str | None = None, exclude: set[str] | None = None) -> dict[str, Any] | None:
+        skip = exclude or set()
+        if preferred:
+            first = next((item for item in all_domains if item["id"] == preferred), None)
+            if first and first["id"] not in skip and first.get("state") == "disponible" and first.get("starter"):
+                return first
+        for item in all_domains:
+            if item["id"] in skip:
+                continue
+            if item.get("state") == "disponible" and item.get("starter"):
+                return item
+        return None
+
+    def scan_block() -> dict[str, Any]:
+        return {
+            "reason": str(brain.get("reason") or "L’environnement n’a pas encore été analysé."),
+            "unblock": "Lancer l’analyse de l’environnement.",
+            "href": "#/parcours",
+        }
+
+    def brain_block() -> dict[str, Any]:
+        return {
+            "reason": str(brain.get("reason") or "Aucun fournisseur de planification vérifié."),
+            "unblock": "Ouvrir les modèles et choisir un fournisseur de planification local.",
+            "href": str(brain.get("href") or "#/models"),
+        }
+
+    def missing_domain_block(skip: set[str] | None = None) -> dict[str, Any] | None:
+        ignored = skip or set()
+        issue = next(
+            (item for item in all_domains if item["id"] not in ignored and _domain_blocked(item)),
+            None,
+        )
+        if issue is not None:
+            return _domain_blocked(issue)
+        return {
+            "reason": "Aucune piste prête n’est disponible dans l’inventaire actuel.",
+            "unblock": "Analyser l’environnement ou connecter un fournisseur.",
+            "href": "#/parcours",
+        }
     step_scan = _step(
         "scan", "Vérifier les capacités clés",
         "fait" if scanned else "a_faire",
@@ -504,6 +592,218 @@ def _chapters(
             ),
         ],
     }
+
+    chapter1["howto"] = _howto(
+        [
+            "Vérifier l’environnement de cette machine, sans rien installer.",
+            "Lire l’état réel des six pistes.",
+            "Choisir une première piste dans la liste de cette étape.",
+        ],
+        {"label": "Choisir une piste" if not chosen else "Changer de piste", "kind": "choose"},
+        "Une piste est réellement choisie dans le parcours ; le chapitre se termine à ce choix, sans simulation.",
+        None if chosen else (0 if not scanned else 2),
+        None,
+    )
+    if brain.get("ready"):
+        chapter2["howto"] = _howto(
+            [
+                "Vérifier les fournisseurs déjà déclarés.",
+                "Lire le fournisseur de planification local retenu.",
+            ],
+            _link_primary("Voir les modèles", "#/models"),
+            "Un fournisseur de planification local répond à la vérification ; aucune capacité de production n’est déclarée maîtrisée pour autant.",
+            None,
+            None,
+        )
+    else:
+        chapter2["howto"] = _howto(
+            [
+                "Lancer l’analyse de l’environnement.",
+                "Ouvrir la page Modèles et choisir un fournisseur local.",
+                "Relancer l’analyse pour vérifier le planificateur.",
+            ],
+            _link_primary("Ouvrir les modèles", str(brain.get("href") or "#/models")),
+            "Un fournisseur de planification local répond à la vérification ; aucune capacité de production n’est déclarée maîtrisée pour autant.",
+            0 if not scanned else 1,
+            scan_block() if not scanned else brain_block(),
+        )
+    if result is not None:
+        chapter3["howto"] = _howto(
+            [
+                "Choisir une piste prête dans le chapitre 1.",
+                "Préparer la demande de départ dans le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Attendre un ticket terminé avec un artefact réel.",
+            ],
+            {"label": "Ouvrir le résultat", "kind": "open", "href": str(result["href"])},
+            "Un ticket terminé avec au moins un artefact réel produit par la piste choisie ; aucune case à cocher ne suffit.",
+            None,
+            None,
+        )
+    else:
+        if not scanned:
+            blocked3 = scan_block()
+        elif chosen is None:
+            blocked3 = {
+                "reason": "Aucune piste n’est encore choisie dans le parcours.",
+                "unblock": "Choisir une première piste dans le chapitre 1.",
+                "href": "#/parcours",
+            }
+        elif chosen.get("state") != "disponible":
+            blocked3 = _domain_blocked(chosen)
+        elif not brain.get("ready"):
+            blocked3 = brain_block()
+        else:
+            blocked3 = None
+        if chosen is None:
+            primary3 = {"label": "Choisir une première piste", "kind": "choose"}
+        elif chosen.get("state") != "disponible":
+            primary3 = _link_primary("Voir les compétences", "#/components")
+        elif not brain.get("ready"):
+            primary3 = _link_primary("Ouvrir les modèles", str(brain.get("href") or "#/models"))
+        else:
+            primary3 = _prefill_primary("Préparer la demande", chosen) or _link_primary("Voir les compétences", "#/components")
+        chapter3["howto"] = _howto(
+            [
+                "Choisir une piste prête dans le chapitre 1.",
+                "Préparer la demande de départ dans le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Attendre un ticket terminé avec un artefact réel.",
+            ],
+            primary3,
+            "Un ticket terminé avec au moins un artefact réel produit par la piste choisie ; aucune case à cocher ne suffit.",
+            0 if chosen is None else 1,
+            blocked3,
+        )
+    if max_domain_results >= 2:
+        chapter4["howto"] = _howto(
+            [
+                "Avoir déjà un premier résultat vérifié (chapitre 3).",
+                "Préparer une nouvelle demande dans une même piste, avec une variation.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Compter deux tickets terminés avec un artefact réel dans cette piste.",
+            ],
+            _link_primary("Voir les résultats", "#/resultats"),
+            "Deux tickets terminés avec un artefact réel dans une même piste.",
+            None,
+            None,
+        )
+    else:
+        target4 = pick_ready(chosen["id"] if chosen else None)
+        if not scanned:
+            blocked4 = scan_block()
+        elif not brain.get("ready"):
+            blocked4 = brain_block()
+        elif target4 is None:
+            blocked4 = _domain_blocked(chosen) if chosen and chosen.get("state") != "disponible" else missing_domain_block()
+        else:
+            blocked4 = None
+        if target4 is not None:
+            primary4 = _prefill_primary("Préparer une deuxième demande", target4) or _link_primary("Voir les compétences", "#/components")
+        elif chosen and chosen.get("state") != "disponible":
+            primary4 = _link_primary("Voir les compétences", "#/components")
+        elif not scanned:
+            primary4 = _link_primary("Analyser mon environnement", "#/parcours")
+        elif not brain.get("ready"):
+            primary4 = _link_primary("Ouvrir les modèles", str(brain.get("href") or "#/models"))
+        else:
+            primary4 = _link_primary("Voir les compétences", "#/components")
+        chapter4["howto"] = _howto(
+            [
+                "Avoir déjà un premier résultat vérifié (chapitre 3).",
+                "Préparer une nouvelle demande dans une même piste, avec une variation.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Compter deux tickets terminés avec un artefact réel dans cette piste.",
+            ],
+            primary4,
+            "Deux tickets terminés avec un artefact réel dans une même piste.",
+            0 if result is None else 1,
+            blocked4,
+        )
+    tried_domains = set(domains_with_results)
+    if len(domains_with_results) >= 2:
+        chapter5["howto"] = _howto(
+            [
+                "Repérer une piste prête qui n’a encore produit aucun résultat.",
+                "Préparer une demande dans cette autre piste depuis le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Obtenir un ticket terminé avec un artefact réel dans cette deuxième piste.",
+            ],
+            _link_primary("Voir les résultats", "#/resultats"),
+            "Un ticket terminé avec un artefact réel dans une piste différente de celles déjà utilisées.",
+            None,
+            None,
+        )
+    else:
+        target5 = pick_ready(exclude=tried_domains)
+        if not scanned:
+            blocked5 = scan_block()
+        elif not brain.get("ready"):
+            blocked5 = brain_block()
+        elif target5 is None:
+            blocked5 = missing_domain_block(tried_domains)
+        else:
+            blocked5 = None
+        if target5 is not None:
+            primary5 = _prefill_primary("Préparer une demande dans une autre piste", target5) or _link_primary("Voir les compétences", "#/components")
+        elif scanned and not brain.get("ready"):
+            primary5 = _link_primary("Ouvrir les modèles", str(brain.get("href") or "#/models"))
+        else:
+            primary5 = _link_primary("Voir les compétences", "#/components")
+        chapter5["howto"] = _howto(
+            [
+                "Repérer une piste prête qui n’a encore produit aucun résultat.",
+                "Préparer une demande dans cette autre piste depuis le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Obtenir un ticket terminé avec un artefact réel dans cette deuxième piste.",
+            ],
+            primary5,
+            "Un ticket terminé avec un artefact réel dans une piste différente de celles déjà utilisées.",
+            1 if result is not None else 0,
+            blocked5,
+        )
+    if multi is not None:
+        chapter6["howto"] = _howto(
+            [
+                "Choisir deux familles de production prêtes sur cette machine.",
+                "Préparer une demande qui mobilise les deux dans le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Obtenir un ticket terminé dont les tâches réussies couvrent au moins deux familles.",
+            ],
+            {"label": "Ouvrir la mission", "kind": "open", "href": str(multi["href"])},
+            "Un ticket terminé avec un artefact réel dont les tâches réussies mobilisent au moins deux familles de production.",
+            None,
+            None,
+        )
+    else:
+        target6 = pick_ready(chosen["id"] if chosen else None)
+        ready_count = sum(1 for item in all_domains if item.get("state") == "disponible")
+        if not scanned:
+            blocked6 = scan_block()
+        elif not brain.get("ready"):
+            blocked6 = brain_block()
+        elif ready_count < 2:
+            blocked6 = missing_domain_block()
+        else:
+            blocked6 = None
+        if target6 is not None:
+            primary6 = _prefill_primary("Préparer une demande combinée", target6) or _link_primary("Voir les compétences", "#/components")
+        elif scanned and not brain.get("ready"):
+            primary6 = _link_primary("Ouvrir les modèles", str(brain.get("href") or "#/models"))
+        else:
+            primary6 = _link_primary("Voir les compétences", "#/components")
+        chapter6["howto"] = _howto(
+            [
+                "Choisir deux familles de production prêtes sur cette machine.",
+                "Préparer une demande qui mobilise les deux dans le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie puis la lancer.",
+                "Obtenir un ticket terminé dont les tâches réussies couvrent au moins deux familles.",
+            ],
+            primary6,
+            "Un ticket terminé avec un artefact réel dont les tâches réussies mobilisent au moins deux familles de production.",
+            1 if ready_count >= 2 else 0,
+            blocked6,
+        )
     return [chapter1, chapter2, chapter3, chapter4, chapter5, chapter6]
 
 
@@ -618,7 +918,7 @@ def evaluate(
         for domain_id in fact.get("domains") or []:
             counts[domain_id] = counts.get(domain_id, 0) + 1
     choice_for_chapters = {**choice, "_ready_domains": ready_count}
-    chapters = _chapters(hw, registry, inventory, choice_for_chapters, chosen, brain, result, facts)
+    chapters = _chapters(hw, registry, inventory, choice_for_chapters, chosen, brain, result, facts, domains)
     scan_required = inventory is None
     if scan_required:
         next_action = {"kind": "scan", "label": "Analyser mon environnement"}
@@ -693,10 +993,14 @@ def _domain_title(domain_id: str) -> str:
     return next((str(domain["title"]) for domain in DOMAINS if domain["id"] == domain_id), domain_id)
 
 
-def _user_quests(store: Any, facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _user_quests(
+    store: Any, facts: list[dict[str, Any]], domains: list[dict[str, Any]] | None = None,
+    brain: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     raw = store.meta_get(KEY_QUESTS, []) or []
     if not isinstance(raw, list):
         return []
+    by_domain = {str(domain["id"]): domain for domain in (domains or [])}
     out: list[dict[str, Any]] = []
     for item in raw:
         if not isinstance(item, dict) or not item.get("id"):
@@ -713,6 +1017,48 @@ def _user_quests(store: Any, facts: list[dict[str, Any]]) -> list[dict[str, Any]
         done = len(new) >= target
         abandoned = item.get("status") == "abandonnee"
         status = "abandonnee" if abandoned else ("terminee" if done else "en_cours")
+        domain_view = by_domain.get(domain_id) if domain_id != "*" else None
+        domain_phrase = "toutes les pistes" if domain_id == "*" else f"la piste « {_domain_title(domain_id)} »"
+        blocked = None
+        if status == "en_cours":
+            if domain_view is not None and domain_view.get("state") != "disponible":
+                blocked = _domain_blocked(domain_view)
+            elif brain is not None and not brain.get("ready"):
+                blocked = {
+                    "reason": str(brain.get("reason") or "Aucun fournisseur de planification vérifié."),
+                    "unblock": "Ouvrir les modèles et choisir un fournisseur de planification local.",
+                    "href": str(brain.get("href") or "#/models"),
+                }
+        if status == "terminee":
+            primary = _link_primary("Voir les résultats", "#/resultats")
+        elif blocked is not None and str(blocked.get("href", "")).startswith("#/models"):
+            primary = _link_primary("Ouvrir les modèles", str(blocked.get("href") or "#/models"))
+        elif blocked is not None and domain_view is not None:
+            primary = _link_primary("Voir les compétences", str(blocked.get("href") or "#/components"))
+        elif domain_view is not None:
+            primary = _prefill_primary("Préparer la demande", domain_view) or _link_primary("Voir les compétences", "#/components")
+        else:
+            fallback = next(
+                (domain for domain in (domains or []) if domain.get("state") == "disponible" and domain.get("starter")),
+                None,
+            )
+            primary = _prefill_primary("Préparer la demande", fallback) if fallback else None
+            if primary is None:
+                primary = _link_primary("Voir les compétences", "#/components")
+        howto = _howto(
+            [
+                f"Préparer une demande pour {domain_phrase} dans le compositeur de l’Accueil.",
+                "Relire la demande pré-remplie, la lancer et attendre un ticket terminé avec un artefact réel.",
+                f"Réunir {target} nouveau(x) résultat(s) vérifié(s) dans cette piste après l’ouverture de la mission.",
+            ],
+            primary,
+            (
+                f"Seuls de nouveaux tickets terminés avec un artefact réel dans {domain_phrase} comptent, "
+                f"après l’ouverture de la mission ({target} résultat(s) vérifié(s) requis)."
+            ),
+            None if status in ("terminee", "abandonnee") else (1 if len(new) > 0 else 0),
+            blocked,
+        )
         out.append({
             "id": str(item["id"]), "title": str(item.get("title") or "Objectif personnel"),
             "domain_id": domain_id,
@@ -729,6 +1075,7 @@ def _user_quests(store: Any, facts: list[dict[str, Any]]) -> list[dict[str, Any]
                 {"ticket_id": fact["ticket_id"], "title": fact["title"], "href": fact["href"]}
                 for fact in new[:6]
             ],
+            "howto": howto,
         })
     out.sort(key=lambda quest: quest["created_at"] or "", reverse=True)
     out.sort(key=lambda quest: 0 if quest["status"] == "en_cours" else 1)
@@ -737,6 +1084,7 @@ def _user_quests(store: Any, facts: list[dict[str, Any]]) -> list[dict[str, Any]
 
 def _quest_suggestions(
     store: Any, domains: list[dict[str, Any]], facts: list[dict[str, Any]],
+    brain: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     decisions = store.meta_get(KEY_SUGGESTIONS, {}) or {}
     if not isinstance(decisions, dict):
@@ -757,12 +1105,35 @@ def _quest_suggestions(
         suggestion_id = "sug_" + domain_id
         if decisions.get(suggestion_id) == "refusee":
             continue
+        blocked = None
+        if brain is not None and not brain.get("ready"):
+            blocked = {
+                "reason": str(brain.get("reason") or "Aucun fournisseur de planification vérifié."),
+                "unblock": "Ouvrir les modèles et choisir un fournisseur de planification local.",
+                "href": str(brain.get("href") or "#/models"),
+            }
+        primary = _prefill_primary("Préparer la demande", domain)
+        if blocked is not None:
+            primary = _link_primary("Ouvrir les modèles", str(blocked.get("href") or "#/models"))
+        elif primary is None:
+            primary = _link_primary("Voir les compétences", "#/components")
         suggestions.append({
             "id": suggestion_id, "domain_id": domain_id,
             "title": f"Découvrir « {domain['title']} »",
             "description": "Votre Usine possède déjà un fournisseur vérifié pour cette piste. Confiez-lui une première mission pour ouvrir une nouvelle voie, sans quitter votre progression en cours.",
             "why": f"Piste prête : {domain['reason']}",
             "target_results": 1, "reward": "Une nouvelle famille de résultats rejoint votre histoire.",
+            "howto": _howto(
+                [
+                    f"Accepter la suggestion pour ouvrir la mission secondaire sur « {domain['title']} ».",
+                    "Préparer la demande dans le compositeur de l’Accueil.",
+                    "Lancer la demande et obtenir un ticket terminé avec un artefact réel dans cette piste.",
+                ],
+                primary,
+                f"Un nouveau ticket terminé avec un artefact réel dans la piste « {domain['title']} », postérieur à l’acceptation de la suggestion.",
+                0,
+                blocked,
+            ),
         })
     return suggestions[:3]
 
@@ -873,8 +1244,8 @@ def get_state(
         facts = [result, *facts]
     first = result if result is not None else (facts[0] if facts else None)
     out = evaluate(registry, hw, inventory, choice, first, facts)
-    out["quests"] = _user_quests(store, facts)
-    out["suggestions"] = _quest_suggestions(store, out["domains"], facts)
+    out["quests"] = _user_quests(store, facts, out["domains"], out["brain"])
+    out["suggestions"] = _quest_suggestions(store, out["domains"], facts, out["brain"])
     out["quest_summary"] = {
         "active": sum(1 for quest in out["quests"] if quest["status"] == "en_cours"),
         "done": sum(1 for quest in out["quests"] if quest["status"] == "terminee"),
@@ -944,3 +1315,73 @@ def choose(
         raise ValueError("action de parcours inconnue")
     store.meta_set(KEY_CHOICE, current)
     return get_state(home, store, registry, hardware_profile=hardware_profile, now=now)
+
+def search_domain_skills(home: str | Path, domain: dict[str, Any], *, limit: int = 3) -> dict[str, Any]:
+    """Search how to add the missing capabilities of a piste (read-only: no package is installed).
+
+    The taxonomy already carries a search recipe and a functional self-test for the Documents capabilities.
+    ``techresearch.run`` searches real sources and reads licences; this function exposes a compact answer
+    for the Atelier instead of sending the owner to a registry page with no next step.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import techresearch
+
+    routes = [r for r in (domain.get("routes") or []) if r.get("state") != "disponible"]
+
+    def one(route: dict[str, Any]) -> dict[str, Any]:
+        cap = str(route.get("capability") or "")
+        spec = tax.get(cap) or {}
+        search = spec.get("search") or {}
+        entry: dict[str, Any] = {
+            "capability": cap, "title": str(route.get("title") or spec.get("title") or cap),
+            "state": str(route.get("state") or "a_decouvrir"), "reason": str(route.get("reason") or ""),
+            "need": str(search.get("need") or ""), "candidates": [], "can_add": False,
+        }
+        if not search.get("need"):
+            entry["error"] = "Aucune recette de recherche n’est définie pour cette compétence."
+            return entry
+        if route.get("state") != "a_decouvrir":
+            entry["error"] = "Un fournisseur est déjà déclaré pour cette compétence : ouvrez Compétences pour le connecter."
+            return entry
+        try:
+            rep = techresearch.run(
+                search["need"], home=home, capability=cap,
+                kinds=tuple(search.get("kinds", ("github", "huggingface", "pypi"))),
+                names=search.get("names"), language=search.get("language", ""), limit=5,
+            )
+        except Exception as exc:  # network/source failure is information, not a crash of the Parcours
+            entry["error"] = f"Recherche impossible : {type(exc).__name__}: {exc}"[:500]
+            return entry
+        chosen = next((c for c in rep.candidates if c.id == rep.chosen), None)
+
+        def candidate(c: Any) -> dict[str, Any]:
+            return {
+                "id": c.id, "name": c.name, "kind": c.kind, "url": c.url,
+                "summary": (c.summary or "")[:300], "version": c.version,
+                "license": c.license_raw or "inconnue", "license_category": (c.license or {}).get("category") or "",
+                "license_verified": bool((c.license or {}).get("verified")), "score": round(float(c.score), 3),
+                "viable": bool(c.viable), "install_method": c.install.get("method") or "",
+                "install_spec": c.install.get("spec") or "", "rejected": list(c.rejected or [])[:2],
+            }
+
+        entry["candidates"] = [candidate(c) for c in rep.candidates if c.viable][:limit]
+        entry["chosen"] = candidate(chosen) if chosen is not None else None
+        entry["rationale"] = (rep.rationale or "")[:900]
+        entry["report"] = rep.path
+        entry["can_add"] = bool(
+            spec.get("selftest") is not None and chosen is not None and chosen.viable
+            and chosen.install.get("method") in ("pip", "program")
+        )
+        if chosen is None:
+            entry["error"] = "Aucun candidat installable n’a été trouvé."
+        return entry
+
+    with ThreadPoolExecutor(max_workers=min(3, max(1, len(routes)))) as pool:
+        results = list(pool.map(one, routes)) if routes else []
+    return {
+        "domain_id": str(domain.get("id") or ""), "domain_title": str(domain.get("title") or ""),
+        "results": results,
+        "searched_at": _iso(_now()),
+    }
+

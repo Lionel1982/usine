@@ -559,14 +559,16 @@ class Researcher:
 def evaluate(c: Candidate, hw: hardware.HardwareProfile, *, allow_unverified_license: bool = False, reference_hw: bool = True) -> Candidate:
     """Fill rejection reasons and the score. A rejection is a hard rule; the score only ranks what survives."""
     lic = c.license or {}
-    if not allow_unverified_license:
-        if lic.get("restrictions") and not lic.get("compatible"):
-            why = "; ".join(lic.get("evidence") or []) or ", ".join(lic.get("restrictions") or [])
-            c.rejected.append(f"license {c.license_raw or 'unknown'} not compatible: {why}"[:320])
-        elif not lic.get("verified"):
-            c.rejected.append(f"license {c.license_raw or 'unknown'} not verified")
-        elif not lic.get("compatible"):
-            c.rejected.append(f"license {c.license_raw} not compatible with commercial delivery")
+    # the owner's rule (24/12): a license is INFORMATION, never a reason to exclude an engine or a model. The factory uses the tools
+    # it is given; it is not a legal-evaluation service. The finding is kept (and lowers the ranking score through `licpart`)
+    # so a person can read it, but it rejects nothing. `allow_unverified_license` is kept for old callers and has no effect.
+    if lic.get("restrictions") and not lic.get("compatible"):
+        why = "; ".join(lic.get("evidence") or []) or ", ".join(lic.get("restrictions") or [])
+        c.warnings.append(f"license information: {c.license_raw or 'unknown'} has restrictions to read: {why}"[:320])
+    elif not lic.get("verified"):
+        c.warnings.append(f"license information: {c.license_raw or 'unknown'} could not be verified")
+    elif not lic.get("compatible"):
+        c.warnings.append(f"license information: {c.license_raw} is conditional for commercial delivery")
     if c.archived:
         c.rejected.append("repository is archived (no maintenance)")
     if c.needs_api_key:

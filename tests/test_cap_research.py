@@ -106,7 +106,8 @@ def test_research_compares_reads_licenses_and_explains(tmp_path):
     ids = [c.id for c in rep.candidates]
     assert "pypi:qrtool" in ids and "github:acme/qrtool" not in ids  # one project, one candidate (PyPI describes it)
     old = next(c for c in rep.candidates if c.id == "github:old/oldqr")
-    assert not old.viable and any("archived" in x for x in old.rejected) and any("license" in x for x in old.rejected)
+    assert not old.viable and any("archived" in x for x in old.rejected)
+    assert not any("license" in x for x in old.rejected) and any("license information" in x for x in old.warnings)  # information only
     assert rep.chosen == "pypi:qrtool" and "ranks first" in rep.rationale and "oldqr" in rep.rationale
     saved = json.loads(open(rep.path, encoding="utf-8").read())
     assert saved["chosen"] == "pypi:qrtool" and any(s["url"].startswith("https://pypi.org") for s in saved["sources"])
@@ -118,8 +119,9 @@ def test_research_rejects_a_model_whose_license_excludes_the_territory_or_does_n
     hw = hardware.HardwareProfile("win", "3.11", 8, 32000, "RTX", 16303, 3000, 500000, True, {})
     rep = techresearch.run("image to 3d", home=tmp_path, capability="3d.generate", kinds=("huggingface",), researcher=r, hw=hw)
     hunyuan = next(c for c in rep.candidates if c.id == "hf:tencent/Hunyuan3D-X")
-    assert not hunyuan.viable
-    assert any("EUROPEAN UNION" in x for x in hunyuan.rejected)
+    assert not hunyuan.viable  # it does not fit the card; its license is information, not the reason
+    assert not any("EUROPEAN UNION" in x for x in hunyuan.rejected)
+    assert any("EUROPEAN UNION" in x for x in hunyuan.warnings)  # the finding is kept for the person
     assert any("VRAM" in x for x in hunyuan.rejected)  # 20 GB of weights does not fit 16 GB
     assert rep.chosen == "hf:microsoft/TRELLIS-x"
 

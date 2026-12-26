@@ -112,7 +112,8 @@ class ModelNeeded(BaseException):
 
 
 def ask_model(
-    ctx: RunContext, role: str, prompt: str, *, schema: dict | None = None, system: str = "", json_mode: bool = False, images=None, model: str | None = None
+    ctx: RunContext, role: str, prompt: str, *, schema: dict | None = None, system: str = "", json_mode: bool = False, images=None, model: str | None = None,
+    agent_id: str = "",
 ) -> models.ModelAnswer:
     """One raw call for a role, with the role's token bound and think setting; recorded in ctx.llm_calls."""
     if (getattr(ctx.task, "params", None) or {}).get("_no_model_probe"):
@@ -142,6 +143,23 @@ def ask_model(
             remarks = ""
         if remarks:
             prompt = remarks + "\n\n---\n\n" + prompt
+    if role != "vision":  # contexte propre au rôle assigné à cette tâche (params.agent_id), jamais celui d'un autre rôle
+        resolved_agent = str(
+            agent_id
+            or (getattr(getattr(ctx, "task", None), "params", None) or {}).get("agent_id")
+            or (getattr(ctx, "params", None) or {}).get("agent_id")
+            or ""
+        )
+        home = getattr(s, "home", None)
+        if resolved_agent and home:
+            try:
+                from .. import agent_roster
+
+                block = agent_roster.role_context(home, resolved_agent)
+                if block:
+                    prompt = block + "\n\n---\n\n" + prompt
+            except Exception:
+                pass
     if role != "vision":  # Directive 4: the full SKILL.md bodies are loaded only for skills chosen by the planner on this task
         try:
             from .. import skill_docs
@@ -241,6 +259,7 @@ def ask_json(
     check: Any = None,
     images=None,
     rejected_context: Any = None,
+    agent_id: str = "",
 ) -> Any:
     """Ask for JSON matching schema; retry with the errors and give the last attempt to the default model.
 
@@ -264,7 +283,7 @@ def ask_json(
         if attempt and attempt == retries and not ctx.params.get("model") and fallback != model:
             model = fallback
         ctx.log(f"[{role}] {model} attempt {attempt + 1}")
-        ans = ask_model(ctx, role, p, schema=schema, system=system, model=model, images=images)
+        ans = ask_model(ctx, role, p, schema=schema, system=system, model=model, images=images, agent_id=agent_id)
         text = ans.text.strip()
         if ans.raw.get("done_reason") == "length" and not ans.retried_without_format:
             last_err = "answer truncated: answer with much less (fewer and shorter items)"

@@ -293,6 +293,8 @@
 .team-program-mission .small + .small { margin-top: 3px; }
 .team-program-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .team-program-actions button { flex: none; }
+.team-program .hw-block, .team-quest .hw-block, .gm-rec .hw-block { margin-top: 7px; background: var(--bg); }
+.team-program .hw-body, .team-quest .hw-body, .gm-rec .hw-body { padding: 0 9px 9px; }
 .team-quests { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .team-quests h3 { color: var(--text-2); }
 .team-quest { margin-top: 8px; padding: 9px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
@@ -366,3 +368,21 @@
   .crew-card, .team-edge, .team-node .node-disc { transition: none; }
   .crew-card:hover { transform: none; }
 }
+
+/* Agent réellement au travail (tâche running) : liseré laiton plus lumineux, halo discret, pulsation lente et sobre. */
+.crew-card.is-working { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(201,136,79,.35), 0 0 14px rgba(201,136,79,.16); }
+.crew-card.is-working::before { width: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .crew-card.is-working, .qg-agent.is-working { animation: crew-working-pulse 3.6s ease-in-out infinite; }
+  @keyframes crew-working-pulse { 50% { box-shadow: 0 0 0 1px rgba(201,136,79,.5), 0 0 18px rgba(201,136,79,.24); } }
+}
+.crew-card[data-team-status="en_attente"]::before { background: var(--text-off); }
+
+.team-mis-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+.team-mis-controls select { margin-left: 4px; }
+.team-table-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.team-missions-table th[data-mis-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+.team-missions-table th[data-mis-sort]:hover, .team-missions-table th[data-mis-sort]:focus-visible { color: var(--accent); outline: none; }
+.team-entries-table { font-size: 12px; }
+.team-entry-withdrawn td { opacity: .55; text-decoration: line-through; }
+.team-entry-withdrawn td:last-child, .team-entry-withdrawn td .pill { text-decoration: none; opacity: 1; }

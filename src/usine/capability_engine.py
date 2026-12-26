@@ -22,7 +22,7 @@ import weakref
 from pathlib import Path
 from typing import Any
 
-from . import acquisition, capability_notices, capability_registry, capability_resolver, licensing, skill_docs
+from . import acquisition, capability_notices, capability_registry, capability_resolver, degraded, licensing, skill_docs
 from . import capability_taxonomy as tax
 from .config import CapabilityEngineConfig
 
@@ -137,8 +137,8 @@ def _refresh_catalogue(catalogue: dict[str, Any], registry: Any) -> None:
     try:
         for name, entry in registry.catalogue().items():
             catalogue.setdefault(name, entry)
-    except Exception:
-        log.debug("catalogue refresh failed", exc_info=True)
+    except Exception as e:
+        degraded.failed("capability_engine.catalogue_refresh", e)
 
 
 def _open_research_decision(home: Any, store: Any, host: Any, ticket_id: str, need: Any, request: str) -> None:
@@ -380,8 +380,8 @@ def maintain(host: Any) -> list[str]:
 def record_production(host: Any, task: Any, component_id: str, ok: bool, duration_s: float = 0.0, error: str = "") -> None:
     try:
         acquisition.record_production(host.engine.store, component_id, task.capability, ok, duration_s=duration_s, ticket_id=task.ticket_id, error=error)
-    except Exception:
-        log.debug("production not recorded", exc_info=True)
+    except Exception as e:
+        degraded.failed("capability_engine.record_production", e)
 
 
 def skill_name_of(store: Any, component_id: str) -> str:
@@ -398,8 +398,8 @@ def mark_loaded(host: Any, component_id: str, ctx: Any) -> None:
         loaded = getattr(ctx, "skills_loaded", None)
         if name and isinstance(loaded, list) and name not in loaded:
             loaded.append(name)
-    except Exception:
-        log.debug("loaded skill not marked", exc_info=True)
+    except Exception as e:
+        degraded.failed("capability_engine.mark_loaded", e)
 
 
 # ---------------------------------------------------------------- composition: files between steps

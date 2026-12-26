@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 from datetime import UTC
 from pathlib import Path
 from typing import Any
 
-from . import followup, improvements, lines, modeler, skills
+from . import followup, grading, improvements, lines, modeler, skills
 from .adapters.base import AdapterError, Result, RunContext, TransientError
 from .builtins.llm import ask_json
 from .contracts import TASK_FINAL, Artifact, Request, Run, Task, TaskStatus, Ticket, TicketStatus, new_id
@@ -128,11 +129,26 @@ PANEL_SCHEMA = {
         }
     },
 }
+SCORE_RULES = (
+    "Give `score`, your own percentage (0-100) of how well the production succeeds on what you look at. Calibrate it strictly: "
+    "no remark is NOT 100. 100 means nothing at all to reproach on every close-up; a result that merely looks clean at normal distance "
+    "is 90-95. For a 3D figure judge SEPARATELY the SHAPE and the PAINT: `geometry_score` from the CLAY close-ups (holes, torn or "
+    "shard-like hair, fused or missing parts, wrong counts, rough surfaces), `paint_score` from the TEXTURE close-ups (smeared or dirty "
+    "make-up around the mouth or eyes, stains or spots on the clothes, wrong or muddy colours); your `score` cannot be above the lower of the two. "
+    "List in `seen` at least three concrete things you actually observed on the close-ups (face, clothes, profile, hands, feet). "
+    "Below 70 = clearly failed. Reference judged by the owner (FIG25 refined, a very good realisation): about 97-98 on the shape, "
+    "with torn hair edges and a few geometry defects, while the paint was poor (dirty make-up around the mouth, stains on the t-shirt) : "
+    "so never above 97 overall, the paint being the weakest point."
+)
 OPINION_SCHEMA = {
     "type": "object",
     "required": ["summary", "items"],
     "properties": {
         "summary": {"type": "string"},
+        "score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "geometry_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "paint_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "seen": {"type": "array", "items": {"type": "string"}},
         "items": {
             "type": "array",
             "items": {
@@ -292,6 +308,7 @@ def _inspection(ctx: RunContext) -> tuple[str, list[str], dict[str, Any]]:
 
     _t = ctx.artifacts.store.get(Ticket, ctx.task.ticket_id)
     figure = bool(modeler.HUMANOID.search(((_t.goal or _t.spec or _t.title) if _t else "") or ""))
+    closeup_sheets = 0  # close-up sheets (texture, clay) that really reached the experts
     examined: list[str] = []  # the files whose content really reached the experts (text, picture, 3D facts, media)
     for name, a in sorted(files.items(), key=_priority):
         if name.lower().endswith(IMAGE_EXT):
@@ -312,8 +329,15 @@ def _inspection(ctx: RunContext) -> tuple[str, list[str], dict[str, Any]]:
                 if near:
                     cap += 1  # the close-up sheet never uses up the room of the other pictures
                     pictures.append(base64.b64encode(near.read_bytes()).decode())
-                    note_picture(f"PREUVE D'INSPECTION : gros plans de contrôle de {name}, PAS un livrable")
+                    note_picture(f"PREUVE D'INSPECTION : gros plans de contrôle de {name} AVEC la texture (peinture), PAS un livrable")
                     parts.append(f"=== {name}: {LIMB_COUNT} ===")
+                    closeup_sheets += 1
+                clay = _closeups(ctx, a, clay=True)
+                if clay:  # 26/12: la forme seule, en argile : les défauts de géométrie ne se cachent plus derrière la peinture
+                    cap += 1
+                    pictures.append(base64.b64encode(clay.read_bytes()).decode())
+                    note_picture(f"PREUVE D'INSPECTION : gros plans de contrôle de {name} en ARGILE (gris uni, sans texture) : la FORME seule, PAS un livrable")
+                    closeup_sheets += 1
             continue
         if "verify_browser" in name.lower():
             continue
@@ -371,7 +395,8 @@ def _inspection(ctx: RunContext) -> tuple[str, list[str], dict[str, Any]]:
     text = (f"WHAT WAS ASKED:\n{asked[:2500]}\n\n{limits}\n\n{legend}\n\n" + JUDGE_SCOPE_RULE + "\n\n"
             + "\n".join(lines_) + "\n\n=== EXTRAITS ===\n\n" + "\n\n".join(parts))
     return text, pictures, {"partial_files": partials, "inventory": inventory, "examined": examined, "candidates": sorted(files),
-                            "limits": {"file_chars": FILE_CHARS, "all_chars": ALL_CHARS}}
+                            "limits": {"file_chars": FILE_CHARS, "all_chars": ALL_CHARS},
+                            "figure": figure, "closeup_sheets": closeup_sheets}
 
 
 def production(ctx: RunContext) -> tuple[str, list[str]]:
@@ -431,15 +456,15 @@ def _render(ctx: RunContext, a: Artifact) -> Any:
     return modeler.preview(ctx.artifacts.path(a), out)
 
 
-def _closeups(ctx: RunContext, a: Artifact) -> Any:
-    """Close-ups of the figure (legs and feet, torso and arms, head), rendered once per artifact."""
+def _closeups(ctx: RunContext, a: Artifact, clay: bool = False) -> Any:
+    """Close-ups of the figure (legs and feet, torso and arms, head), rendered once per artifact. clay: the same in plain grey."""
     import tempfile
     from pathlib import Path
 
-    out = Path(tempfile.gettempdir()) / f"usine_gros_plans_{a.id}.png"
+    out = Path(tempfile.gettempdir()) / f"usine_gros_plans_{'argile_' if clay else ''}{a.id}.png"
     if out.is_file():
         return out
-    return modeler.closeups(ctx.artifacts.path(a), out)
+    return modeler.closeups(ctx.artifacts.path(a), out, clay=clay)
 
 
 LIMB_COUNT = (
@@ -498,8 +523,25 @@ def _task(ticket_id: str, title: str, capability: str, depends_on: list[str], **
     return {"id": new_id("tsk"), "title": title[:90], "capability": capability, "depends_on": depends_on, "params": params, "max_attempts": 2}
 
 
-def _opinion_steps(ticket_id: str, after: list[str], experts: list[dict[str, str]], round_: int, **extra: Any) -> list[dict[str, Any]]:
-    steps = [_task(ticket_id, e["name"], EXPERT, list(after), expert=e, round=round_, **extra) for e in experts]
+def _opinion_steps(
+    ticket_id: str, after: list[str], experts: list[dict[str, str]], round_: int,
+    home: Any = None, **extra: Any,
+) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = []
+    for expert in experts:
+        params: dict[str, Any] = {"expert": expert, "round": round_, **extra}
+        if home:
+            try:
+                from . import agent_roster
+
+                profile = agent_roster.ensure_expert(home, expert.get("name", ""), expert.get("focus", ""))
+                agent_id = str((profile or {}).get("agent_id") or "").strip()
+                if agent_id:
+                    params["agent_id"] = agent_id
+            except Exception:
+                logging.getLogger("usine.agent_roster").warning(
+                    "fiche d'expert indisponible pour %r ; la production continue", expert.get("name", ""), exc_info=True)
+        steps.append(_task(ticket_id, expert["name"], EXPERT, list(after), **params))
     ids = [s["id"] for s in steps]
     return [*steps, _task(ticket_id, "Verdict du juge", VERDICT, ids, opinions=ids, round=round_, **extra)]
 
@@ -535,9 +577,10 @@ def panel(ctx: RunContext) -> Result:
             files = list(_latest(ctx.artifacts.store, ctx.task.ticket_id))
             experts = usual_experts(files, text)
     experts = _with_anatomy(ctx, list(experts))
+    home = getattr(getattr(ctx, "settings", None), "home", None)
     return Result(
         outputs={"experts": [e["name"] for e in experts]},
-        new_tasks=_opinion_steps(ctx.task.ticket_id, [ctx.task.id], experts, round_,
+        new_tasks=_opinion_steps(ctx.task.ticket_id, [ctx.task.id], experts, round_, home=home,
                                  **({"wide": True} if ctx.params.get("preinspection") or ctx.params.get("wide") else {})),
     )
 
@@ -573,11 +616,13 @@ def expert(ctx: RunContext) -> Result:
     """review.expert: one opinion, made of argued remarks."""
     who = ctx.params.get("expert") or {"name": "Relecteur", "focus": "does the result answer the request"}
     text, pictures = production(ctx)
+    # what really reached this expert (the legend of the pictures is in the text): close-up sheets (texture, clay) of a figure
+    inspected = {"figure": "LIMB COUNT" in text, "closeup_sheets": text.count("PREUVE D'INSPECTION : gros plans")}
     prompt = (
         f"You are « {who['name']} » reviewing a production. You look at: {who['focus']}.\n\n{text}\n\n"
         "Give your remarks in French, at most 5, only about what you can see above. kind « block » only for something that makes "
         "the result wrong or unusable, and then `argument` MUST say what you saw and why it breaks the request. « improve » for "
-        "what a next version should do better, « suggest » for the rest. An empty list means you approve. "
+        "what a next version should do better, « suggest » for the rest. An empty list means you approve. " + SCORE_RULES + " "
         "When pictures are attached, inspect THEM, not only the text. " + VISUAL_CHECK + " " + DELIVERABLE_CHECK + " For a 3D asset in particular, report as a block: (a) the "
         "concept/reference image contains several views or copies of the subject (a turnaround/character sheet) while ONE asset "
         "was requested; (b) that image shows wireframe, polygon/mesh edges, construction lines, a grid or sketch guides instead "
@@ -599,6 +644,33 @@ def expert(ctx: RunContext) -> Result:
     if pictures:
         prompt += "\n\nThe pictures of the production are attached."
         kwargs["images"] = pictures
+    home = getattr(getattr(ctx, "settings", None), "home", None)
+    task = getattr(ctx, "task", None)
+    task_params = getattr(task, "params", None) if task is not None else None
+    task_params = task_params if isinstance(task_params, dict) else {}
+    agent_id = str((getattr(ctx, "params", None) or {}).get("agent_id") or task_params.get("agent_id") or "").strip()
+    if home and task is not None and (
+        not agent_id or str(getattr(task, "capability", "") or "") == "review.visual_compare"
+    ):
+        try:
+            from . import agent_roster
+
+            label, _key = agent_roster.task_expert_request(task)
+            if label:
+                expert = task_params.get("expert") if isinstance(task_params.get("expert"), dict) else {}
+                profile = agent_roster.ensure_expert(home, label, expert.get("focus", ""))
+            elif not agent_id:
+                profile = agent_roster.agent_for_task(home, task)
+            else:
+                profile = None
+            resolved = str((profile or {}).get("agent_id") or "").strip()
+            if resolved:
+                agent_id = resolved
+        except Exception:
+            logging.getLogger("usine.agent_roster").warning(
+                "attribution d'agent impossible ; la production continue", exc_info=True)
+    if agent_id:
+        kwargs["agent_id"] = agent_id
     try:
         ans = ask_json(ctx, "planner", prompt, OPINION_SCHEMA, **kwargs)
     except TransientError:
@@ -613,7 +685,13 @@ def expert(ctx: RunContext) -> Result:
     ][:5]
     items = _file_defects(ctx) + _model_defects(ctx) + items
     approved = not any(i["kind"] == "block" for i in items)
-    return Result(outputs={"expert": who["name"], "items": items, "approved": approved, "summary": ans["summary"]})
+    pct, estimated = grading.expert_score(
+        ans.get("score"), items, parts=[ans.get("geometry_score"), ans.get("paint_score")], seen=ans.get("seen") or [],
+        needs_closeups=bool(inspected.get("figure")), closeups=int(inspected.get("closeup_sheets") or 0))
+    return Result(outputs={"expert": who["name"], "items": items, "approved": approved, "summary": ans["summary"],
+                           "score": pct, "score_estimated": estimated, "geometry_score": grading.clamp(ans.get("geometry_score")),
+                           "paint_score": grading.clamp(ans.get("paint_score")), "closeups_seen": int(inspected.get("closeup_sheets") or 0),
+                           "calibrated": True})
 
 
 def visual_compare(ctx: RunContext) -> Result:
@@ -1586,7 +1664,12 @@ def verdict(ctx: RunContext) -> Result:
     real = [b for b in upheld if not b.get("prerequisite")]
     if real or not upheld:  # a plan fault is not the workflow's fault: nothing is learned against it
         _learn_model(ctx, real)
+    pcts = [(t.outputs or {}).get("score") for i in ctx.params.get("opinions") or []
+            if (t := store.get(Task, i)) and not user.get(i, {}).get("ignored")]
+    pcts = [p for p in pcts if isinstance(p, int)]
+    grade = grading.global_score(pcts, len([b for b in upheld if not b.get("prerequisite")]))
     outputs = {"round": round_, "upheld": upheld, "rejected": rejected, "improve": remarks["improve"], "suggest": suggest,
+               "score": grade["score"], "tier": grade["tier"], "score_estimated": grade["estimated"], "calibrated": True,
                "inspection": {"partial_files": partial_files, "limits": inspection["limits"], "examined": inspection.get("examined", []),
                               "files": [{k: i[k] for k in ("name", "chars", "lines", "read", "complete")} for i in inspection["inventory"]]}}
     tid = ctx.task.ticket_id
@@ -1921,7 +2004,9 @@ def verdict_windows(store: Any, at: Any = None) -> dict[str, Any]:
     at = at or datetime.now(UTC)
     spans = {"24h": timedelta(hours=24), "7j": timedelta(days=7)}
     out: dict[str, dict[str, int]] = {k: {"accepted": 0, "reservations": 0, "redo": 0, "other": 0, "total": 0} for k in spans}
-    for t in store.find(Task, status=TaskStatus.SUCCEEDED):
+    # only verdicts written inside the longest window (+ 1 day margin) count: no need to reread the whole history
+    horizon = (at - max(spans.values()) - timedelta(days=1)).astimezone(UTC).isoformat()
+    for t in store.find(Task, status=TaskStatus.SUCCEEDED, since=horizon):
         if t.capability != VERDICT:
             continue
         decision = str((t.outputs or {}).get("decision") or "")

@@ -624,11 +624,12 @@ def preview(glb: str | Path, out_png: str | Path, angles: str = "0,90,180,270", 
     return Path(out_png) if Path(out_png).is_file() else None
 
 
-def closeups(glb: str | Path, out_png: str | Path, timeout: int = 300) -> Path | None:
+def closeups(glb: str | Path, out_png: str | Path, timeout: int = 300, clay: bool = False) -> Path | None:
     """Close-ups of a figure on ONE sheet (rows: lower body from 5 angles, torso and arms from 4, head from 3), made with Blender.
 
     24/12 (FIG01 v2): three shoes were invisible on the reduced four-angle sheet. Counting legs, feet, arms, hands and heads needs
-    big pictures of each part seen from the side and from behind. None when it cannot run."""
+    big pictures of each part seen from the side and from behind. None when it cannot run.
+    clay=True (26/12): same sheet in plain grey, to judge the SHAPE (holes, torn hair, fused parts) apart from the paint."""
     import subprocess
     import tempfile
 
@@ -643,7 +644,8 @@ def closeups(glb: str | Path, out_png: str | Path, timeout: int = 300) -> Path |
     with tempfile.TemporaryDirectory() as tmp:
         prefix = str(Path(tmp) / "c")
         try:
-            subprocess.run([exe, "-b", "--factory-startup", "-P", str(job), "--", str(glb), prefix], capture_output=True, timeout=timeout)
+            subprocess.run([exe, "-b", "--factory-startup", "-P", str(job), "--", str(glb), prefix, *(["clay"] if clay else [])],
+                           capture_output=True, timeout=timeout)
         except (OSError, subprocess.SubprocessError):
             return None
         rows = []

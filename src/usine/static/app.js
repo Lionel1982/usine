@@ -899,7 +899,7 @@ function troubleCard(r) {
       <div class="spread"><b>${ico} ${flowChip(r.flow)}${kindChip(r.kind)} ${esc(r.title || r.request.slice(0, 90))}</b><span class="sp-badge">en panne</span></div>
       ${bar}<div class="small off">${esc(line)}${count ? ` · ${count}` : ""}${r.cause ? ` · ${esc(r.cause)}` : ""}</div></a>
       ${state ? `<div class="small trouble-state">${waiting || fixing ? `<span class="spin"></span> ` : ""}${esc(state)}</div>` : ""}
-      <div class="row trouble-actions">${btnSubject(r.ticket_id, "analyse", "Analyse IA", waiting || fixing)}${btnSubject(r.ticket_id, "resume", "Reprendre maintenant", waiting)}${btnSubject(r.ticket_id, "backlog", "Remettre au backlog", waiting)}${btnSubject(r.ticket_id, "corriger", "Corriger IA", waiting || fixing, "primary")}</div></div>`;
+      <div class="row trouble-actions">${btnSubject(r.ticket_id, "analyse", "Analyse IA", waiting || fixing)}${btnSubject(r.ticket_id, "resume", "Reprendre maintenant", waiting)}${btnSubject(r.ticket_id, "backlog", "Remettre au backlog", waiting)}${btnSubject(r.ticket_id, "accepter", "Accepter avec réserve", waiting)}${btnSubject(r.ticket_id, "corriger", "Corriger IA", waiting || fixing, "primary")}</div></div>`;
 }
 const modeSelect = (key, modes, label = "Relance") => `<label class="mode small off" title="Auto : quand le code de l'usine a changé, ce qui était en panne est retenté une fois. Manuel : seulement à ton clic.">${label}
   <select data-mode="${esc(key)}"><option value="auto"${(modes || {})[key] !== "manuel" ? " selected" : ""}>auto</option><option value="manuel"${(modes || {})[key] === "manuel" ? " selected" : ""}>manuel</option></select></label>`;
@@ -1635,6 +1635,95 @@ const FR = [
 const fr = (text) => FR.reduce((t, [re, f]) => t.replace(re, f), String(text ?? ""));
 const ago = (iso) => (iso ? dur((Date.now() - new Date(iso)) / 1000) : "");
 
+// Agent attribué à une tâche et récompense : valeurs lues telles quelles dans la réponse du backend.
+const TASK_PLANNED_STATES = ["pending", "ready", "waiting_decision"];
+function taskAgentData(d, x) {
+  return (d.task_agents || {})[x.id] || null;
+}
+function taskAgentIdentity(a) {
+  if (!a) return "";
+  if (a.agent_name && a.agent_role) return `${a.agent_name} — ${a.agent_role}`;
+  return a.agent_name || a.agent_title || a.agent_id || "";
+}
+function taskAgentMissing(a) {
+  return Boolean(a && !a.agent_id && a.expert_profile_missing);
+}
+function taskAgentAttribution(a) {
+  if (!a) return "";
+  return a.attribution === "explicite" ? "attribution explicite"
+    : a.attribution === "par_capacite" ? "attribution par capacité"
+      : a.attribution === "par_domaine" ? "attribution par domaine d'expertise" : "";
+}
+function taskAgentAvatar(a, size = 20) {
+  const displayName = a.agent_name || a.agent_title || a.agent_id;
+  if (typeof crewAvatar === "function") {
+    try {
+      return crewAvatar({
+        agent_id: a.agent_id, name: displayName,
+        role: a.agent_role || a.agent_title || "", profession_id: a.profession_id || "",
+        specialties: [], level: { number: 1 }, mastered_skills: 0,
+      }, size);
+    } catch { /* pastille d'initiales en repli */ }
+  }
+  const initials = String(displayName || "?").split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((word) => Array.from(word)[0] || "").join("").toUpperCase() || "?";
+  return `<span class="task-agent-initials" aria-hidden="true">${esc(initials)}</span>`;
+}
+function taskRewardTitle(reward) {
+  return ((reward && reward.terms) || []).map((term) => `${term.label} : ${term.points} XP — ${term.fact}`).join("\n");
+}
+function taskAgentLink(d, x, size = 20) {
+  const a = taskAgentData(d, x);
+  if (!a || !a.agent_id) return "";
+  const name = taskAgentIdentity(a) || a.agent_id;
+  const attribution = taskAgentAttribution(a) || "sans agent";
+  return `<a class="task-agent-link" href="#/agents/${encodeURIComponent(a.agent_id)}" title="${esc(`Agent ${name} (${a.agent_id}) — ${attribution}`)}" aria-label="${esc(`Voir la fiche de l'agent ${name}`)}">${taskAgentAvatar(a, size)}<span class="task-agent-name">${esc(name)}</span></a>`;
+}
+function taskAgentRun(d, x) {
+  const a = taskAgentData(d, x);
+  if (!a) return "";
+  if (a.agent_id) return taskAgentLink(d, x, 16);
+  if (taskAgentMissing(a)) return `<span class="task-agent-name off">${esc(a.agent_role || "")} <span class="muted">(${esc(a.agent_note || "fiche d'expert à créer")})</span></span>`;
+  return `<span class="task-agent-name off">aucun agent</span>`;
+}
+function taskAgentHtml(d, x) {
+  const a = taskAgentData(d, x);
+  if (!a) return "";
+  const link = taskAgentLink(d, x, 20);
+  if (TASK_PLANNED_STATES.includes(a.status)) {
+    return `<div class="task-assignee task-assignee-planned">${a.agent_id ? `<span class="task-agent-planned">agent prévu :</span>${link}` : taskAgentMissing(a) ? `<span class="task-agent-planned">expert prévu :</span>${taskAgentRun(d, x)}` : `<span class="task-agent-planned">aucun agent prévu</span>`}</div>`;
+  }
+  let tail = "";
+  if (a.status === "succeeded") {
+    if (a.reward) {
+      const detail = taskRewardTitle(a.reward);
+      tail = `<span class="xp-badge" title="${esc(detail)}" aria-label="${esc(`Récompense de la tâche : +${a.xp} XP. ${detail.replace(/\n/g, " ; ")}`)}">+${esc(a.xp)} XP</span>`;
+    } else {
+      const reason = String(a.reason || "").trim() || "aucun validateur observé";
+      const cleanReason = reason.replace(/^non validée\s*:\s*/i, "");
+      const shown = `non validée : pas de récompense · ${cleanReason}`;
+      tail = `<span class="task-agent-reason" title="${esc(shown)}">${esc(shown)}</span>`;
+    }
+  } else if (a.status !== "running") {
+    tail = `<span class="task-agent-reason" title="${esc(a.reason || "")}">sans récompense${a.reason ? ` · ${esc(a.reason)}` : ""}</span>`;
+  }
+  return `<div class="task-assignee">${a.agent_id ? `<span class="task-agent-label">agent :</span>${link}` : taskAgentMissing(a) ? `<span class="task-agent-label">expert :</span>${taskAgentRun(d, x)}` : `<span class="task-agent-name off">aucun agent</span>`}${tail}</div>`;
+}
+function missionRewardHtml(d) {
+  const bonusEntries = Object.entries(d.bonus_by_agent || {});
+  if (!bonusEntries.length) return "";
+  const bonus = bonusEntries[0][1]?.points ?? 0;
+  const participants = d.participants || [];
+  return `<div class="card mission-reward" role="status" aria-label="Récompense de la mission">
+    <b>Mission réussie : +${esc(bonus)} XP de bonus pour chaque agent participant</b>
+    ${participants.length ? `<ul class="mission-participants">${participants.map((p) => {
+      const name = p.agent_name && p.agent_role ? `${p.agent_name} — ${p.agent_role}` : (p.agent_title || p.agent_id);
+      const detail = `Tâches : ${p.task_xp_total} XP · bonus de mission : ${p.mission_bonus} XP · total : ${p.total} XP`;
+      return `<li><a class="task-agent-link" href="#/agents/${encodeURIComponent(p.agent_id)}" title="${esc(`Agent ${name} (${p.agent_id}) — ${detail}`)}" aria-label="${esc(`Voir la fiche de l'agent ${name}`)}">${esc(name)}</a> <span class="xp-total" title="${esc(detail)}">${esc(p.total)} XP</span></li>`;
+    }).join("")}</ul>` : ""}
+  </div>`;
+}
+
 // Where each task stands, in one human phrase (used by the banner, the nodes and the steps).
 function taskState(x, d, runsByTask) {
   const runs = runsByTask[x.id] || [], last = runs.slice(-1)[0];
@@ -1644,7 +1733,11 @@ function taskState(x, d, runsByTask) {
     case "running": {
       const p = (d.executions || []).find((e) => e.task_id === x.id)?.progress;
       const at = p?.total ? ` · ${p.done ?? 0} sur ${p.total}${p.step ? ` (${p.step})` : ""}` : "";
-      return { kind: "run", short: `en cours · ${last?.component_id || ""}${at}`, long: `en cours chez ${last?.component_id || "?"} depuis ${ago(last?.started_at)}${at}` };
+      const a = taskAgentData(d, x);
+      const comp = last?.component_id || "?";
+      const known = a && a.agent_id && a.agent_name ? taskAgentIdentity(a) : "";
+      const who = known ? `${known} (${comp})` : comp;
+      return { kind: "run", short: `en cours · ${who}${at}`, long: `en cours chez ${known ? who : last?.component_id || "?"} depuis ${ago(last?.started_at)}${at}` };
     }
     case "succeeded": {
       const failed = runs.filter((r) => r.status === "failed");
@@ -1851,6 +1944,7 @@ function steps(d, runsByTask) {
       const arts = d.artifacts.filter((a) => a.task_id === x.id);
       return `<div class="step k-${st.kind}" data-task="${esc(x.id)}"><div class="spread"><b>${esc(titreFr(x.title))}</b>${statePill(st)}</div>
         <div class="small">${esc(st.long)}</div>
+        ${taskAgentHtml(d, x)}
         ${progressHtml(taskProgress(d, x), "step-prog")}
         ${last && last.selection_reason ? `<div class="small muted">Choisi car : ${esc(fr(last.selection_reason))}</div>` : ""}
         ${arts.length ? `<div class="small muted">Produit : ${arts.map((a) => `<a href="/artifacts/${esc(a.id)}" target="_blank">${esc(a.name)}</a>`).join(", ")}</div>` : ""}</div>`;
@@ -2265,7 +2359,7 @@ async function ticketView(id) {
   const whyHtml = whyData ? `<details class="fold" data-key="ticket-why-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-why-${t.id}`) ? "open" : ""}><summary><b>Pourquoi ce plan ?</b> <span class="small muted">${esc(whyData.pattern?.id || "")} · ${esc(whyData.pattern?.why || "")}</span></summary>
     <div class="card small">
       <p><b>Pattern :</b> ${esc(whyData.pattern?.id || "—")} — ${esc(whyData.pattern?.why || "")}</p>
-      ${(whyData.agents || []).map((a) => `<div><b>Agent :</b> ${esc(a.agent_id)} · ${esc(a.profession || "")} · v${esc(a.revision || "?")} (${esc(a.status || "")})</div>`).join("")}
+      ${(whyData.agents || []).map((a) => `<div><b>Agent :</b> ${a.agent_name ? esc(`${a.agent_name} — ${a.agent_role || a.profession || ""}`) + " · " : ""}${esc(a.agent_id)} · ${esc(a.profession || "")} · v${esc(a.revision || "?")} (${esc(a.status || "")})</div>`).join("")}
       ${(whyData.steps || []).map((s) => `<div class="row" style="gap:.4rem;align-items:baseline"><span class="small muted">${esc(s.status)}</span><b>${esc(s.title)}</b><span class="small">${esc(s.capability)}</span><span class="small muted">${s.agent_id ? "· agent " + esc(s.agent_id) : ""}${(s.depends_on || []).length ? " · après " + esc(s.depends_on.join(", ")) : ""}${(s.methods || []).length ? " · méthodes " + esc(s.methods.join(", ")) : ""}</span></div><div class="small muted">${esc(s.why || "")}</div>`).join("")}
       ${whyData.staffing ? `<details class="fold" data-key="ticket-why-staffing-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-why-staffing-${t.id}`) ? "open" : ""}><summary><b>Staffing décidé</b></summary><pre class="small">${esc(JSON.stringify(whyData.staffing, null, 1))}</pre></details>` : ""}
       ${whyData.attempt_comparison ? `<details class="fold" data-key="ticket-why-attempts-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-why-attempts-${t.id}`) ? "open" : ""}><summary><b>Comparaison des essais</b> · ${esc(whyData.attempt_comparison.verdict || "")}</summary><pre class="small">${esc(JSON.stringify(whyData.attempt_comparison, null, 1))}</pre></details>` : ""}
@@ -2283,6 +2377,7 @@ async function ticketView(id) {
       <a class="small" href="/api/tickets/${encodeURIComponent(id)}/proof" target="_blank">Ouvrir le dossier JSON</a>
     </div></details>` : ""; };
   const proofHtml = `<div id="proof-slot">${buildProof(proofData)}</div>`;
+  const missionReward = missionRewardHtml(d);
   const incomingHtml = incomingFilesHtml(d.request);
   const incomingSummaryHtml = incomingHtml ? `<div class="card"><div class="small muted">Fichiers entrants</div>${incomingHtml}</div>` : "";
   const requestHtml = d.request ? `<details class="fold" data-key="ticket-request-${esc(id)}" ${OPEN_DETAILS.has(`ticket-request-${id}`) ? "open" : ""}><summary><b>Demande complète</b></summary><div class="card" style="margin-top:10px"><div class="spec">${esc(d.request.text)}</div>${incomingHtml}</div></details>` : "";
@@ -2308,6 +2403,7 @@ async function ticketView(id) {
                 ${gpuGaugeHtml(gpu)}
                 <div class="spread">${cap(x.capability)}${statePill(st)}</div>
                 <div class="title">${esc(titreFr(x.title))}</div>
+                ${taskAgentHtml(d, x)}
                 ${(() => { const late = x.created_by === "meta-planner" || x.proposal_id || Number(x.wave || 0) > 0; return `<div class="comp">${late ? "ajout tardif" : "tâche initiale"}${late ? ` · ${esc(x.created_by === "meta-planner" ? "méta-planner" : x.created_by)}` : ""}${x.proposal_id ? ` · ${esc(x.proposal_id)}` : ""}${x.delivery_version ? ` · V${esc(x.delivery_version)}` : ""}${x.created_at ? ` · ${esc(when(x.created_at))}` : ""}</div>`; })()}
                 <div class="comp">${esc(st.kind === "warn" || st.kind === "err" ? st.long : st.short)}${x.attempts > 1 ? ` · essai ${x.attempts}` : ""}</div>${progressHtml(taskProgress(d, x))}${(d.attachments?.[x.id] || []).map(attChip).join("")}${prods(x, d)}</div>`;
             }).join("")}</div></div>`).join("") || `<div class="empty">Aucune tâche.</div>`}
@@ -2324,13 +2420,14 @@ async function ticketView(id) {
       ${projectCard(projectInfo, t)}
       ${requestHtml}${specHtml}${summaryProdHtml}${incomingSummaryHtml}${goalFold}`;
   }
-  $("#main").innerHTML = `<div class="back-row"><a class="back-link" href="#/missions">← Missions</a></div>${headHtml}${metaHtml}${ticketTabs}${proofHtml}${whyHtml}${bodyHtml}`;
+  $("#main").innerHTML = `<div class="back-row"><a class="back-link" href="#/missions">← Missions</a></div>${headHtml}${metaHtml}${ticketTabs}${missionReward}${proofHtml}${whyHtml}${bodyHtml}`;
 
   if (proofPromise) proofPromise.then((p) => { if (!p) { PROOF_CACHE.set(id, { v: proofData, t: 0, busy: false }); return; } PROOF_CACHE.set(id, { v: p, t: Date.now(), busy: false }); const slot = document.getElementById("proof-slot"); if (slot && location.hash.includes(id)) slot.innerHTML = buildProof(p); });
   drawEdges(view.tasks);
   wireDnd(document, () => id, () => ticketView(id));
   $("#old-plan")?.addEventListener("click", () => { state.showOld = !state.showOld; ticketView(id); });
-  document.querySelectorAll(".node, .step").forEach((n) => n.addEventListener("click", () => {
+  document.querySelectorAll(".node, .step").forEach((n) => n.addEventListener("click", (e) => {
+    if (e.target.closest("a")) return;
     state.selectedTask = state.selectedTask === n.dataset.task ? null : n.dataset.task; ticketView(id);
   }));
   document.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", async () => {
@@ -2471,6 +2568,7 @@ function taskPanel(x, runs, d) {
   return `<div class="card task-panel${running ? " is-running" : ""}">
     <div class="spread task-head"><div><div class="eyebrow">${running ? '<span class="pulse-dot on"></span>Étape en cours' : "Étape"}</div><h2 class="task-title">${esc(titreFr(x.title))}</h2></div><button class="ghost" id="close-task">Retour au déroulé</button></div>
     <div class="task-state-line">${statePill(st)}<span class="small">${esc(st.long)}</span></div>
+    ${taskAgentHtml(d, x)}
     ${running ? `<div class="task-live">
       ${progressHtml(taskProgress(d, x), "task-prog hero-prog")}
       <div class="task-live-meta">
@@ -2480,12 +2578,13 @@ function taskPanel(x, runs, d) {
       </div></div>` : ""}
     ${trace.length ? `<div class="task-trace"><h3>Derniers signes</h3><div class="timeline">${trace.map((e) => `<div class="ev"><time>${time(e.ts)}</time><div>${say(e)}</div></div>`).join("")}</div></div>` : ""}
     <dl class="kv"><dt>Capacité</dt><dd>${cap(x.capability)}</dd>
+      <dt>Agent</dt><dd>${(() => { const a = taskAgentData(d, x); if (!a || (!a.agent_id && !a.expert_profile_missing)) return `<span class="off">aucun</span>`; if (!a.agent_id) return taskAgentRun(d, x); return `${taskAgentLink(d, x, 20)} <span class="small off">${esc(taskAgentAttribution(a))}</span>`; })()}</dd>
       <dt>Dépend de</dt><dd>${deps.length ? deps.map(esc).join("<br>") : "rien : démarre tout de suite"}</dd>
       <dt>Créée par</dt><dd>${esc(x.created_by)}</dd>
       <dt>Essais</dt><dd>${x.attempts} / ${x.max_attempts}</dd>
       ${x.excluded_components.length ? `<dt>Écartés (déjà échoué)</dt><dd>${x.excluded_components.map(esc).join(", ")}</dd>` : ""}</dl>
     ${Object.keys(x.inputs).length ? `<details class="fold task-inputs"><summary><b>Entrées</b></summary><pre>${esc(JSON.stringify(x.inputs, null, 1))}</pre></details>` : ""}
-    <h3>Exécutions</h3>${runs.length ? runs.map((r) => `<div style="margin-bottom:10px"><div class="spread"><b>${esc(r.component_id)}</b>${pill(r.status)}</div>
+    <h3>Exécutions</h3>${runs.length ? runs.map((r) => `<div style="margin-bottom:10px"><div class="spread"><span class="row" style="gap:6px">${taskAgentRun(d, x)}<span class="small off">${esc(r.component_id)}</span></span>${pill(r.status)}</div>
       <div class="small muted">Choisi car : ${esc(fr(r.selection_reason) || "—")}</div>
       <div class="small off">${when(r.started_at)} · ${dur(r.metrics?.duration_s)}</div>
       ${r.error ? `<pre>${esc(fr(r.error))}</pre>` : ""}${r.log_tail ? `<details class="fold"><summary class="small">Journal du composant</summary><pre>${esc(r.log_tail)}</pre></details>` : ""}</div>`).join("") : `<div class="empty">Pas encore lancée.</div>`}
@@ -2499,14 +2598,23 @@ function taskPanel(x, runs, d) {
 }
 
 // Human sentence for an event (French UI; the engine writes English summaries for logs).
+function agentEventHtml(data, component) {
+  const d = data || {};
+  if (d.agent_id && d.agent_name) {
+    const label = d.agent_role ? `${d.agent_name} — ${d.agent_role}` : d.agent_name;
+    const link = `<a class="task-agent-link" href="#/agents/${encodeURIComponent(d.agent_id)}">${esc(label)}</a>`;
+    return component ? `${link} <span class="off">(${esc(component)})</span>` : link;
+  }
+  return esc(component || "");
+}
 function say(e) {
   const d = e.data || {}, st = (x) => L.status[x] || x;
   switch (e.type) {
     case "message.posted": return `<b>${esc(d.author)}</b> : ${esc(d.text)}`;
     case "task.status": return `<b>${esc(titreFr(d.title || ""))}</b> : ${st(d.to)}${d.to === "failed" || d.to === "blocked" ? ` : ${esc(fr(d.reason || e.summary))}` : ""}`;
-    case "run.started": return `<b>${esc(titreFr(d.title || ""))}</b> confiée à ${esc(d.component)}${d.attempt > 1 ? ` (essai ${d.attempt})` : ""}${d.reason ? ` <span class="muted">car ${esc(fr(d.reason))}</span>` : ""}`;
-    case "run.succeeded": return `<b>${esc(titreFr(d.title || ""))}</b> réussie par ${esc(d.component)}`;
-    case "run.failed": return `<b>${esc(titreFr(d.title || ""))}</b> a échoué chez ${esc(d.component)} : ${esc(fr(d.error))}`;
+    case "run.started": return `<b>${esc(titreFr(d.title || ""))}</b> confiée à ${agentEventHtml(d, d.component)}${d.attempt > 1 ? ` (essai ${d.attempt})` : ""}${d.reason ? ` <span class="muted">car ${esc(fr(d.reason))}</span>` : ""}`;
+    case "run.succeeded": return `<b>${esc(titreFr(d.title || ""))}</b> réussie par ${agentEventHtml(d, d.component)}`;
+    case "run.failed": return `<b>${esc(titreFr(d.title || ""))}</b> a échoué chez ${agentEventHtml(d, d.component)} : ${esc(fr(d.error))}`;
     case "ticket.status": return `Ticket : ${st(d.from)} → ${st(d.to)}`;
     case "decision.opened": return `Question : ${esc(e.summary)}`;
     case "decision.answered": return `Décision : ${esc(e.summary)}`;
@@ -2644,8 +2752,10 @@ async function agents(arg) {
       ${addedMethods ? `<h3>Méthodes ajoutées depuis le départ</h3><ul>${addedMethods}</ul>` : `<p class="small muted">Aucune méthode ajoutée depuis la fiche initiale.</p>`}
       ${(pr.gaps_closed || []).length ? `<div class="small"><b>Manques résolus :</b> ${esc(pr.gaps_closed.join(", "))}</div>` : ``}
     </div>` : ``;
+    const agentIdent = d.identity || {};
+    const agentTitle = agentIdent.name ? `${agentIdent.name} — ${agentIdent.role || p.profession?.title || ""}` : (p.profession?.title || p.agent_id);
     main.innerHTML = `<p><a href="#/fiches">← Retour aux fiches des agents</a></p>
-      <h1>${esc(p.profession?.title || p.agent_id)}</h1>${systemTabs("agents")}
+      <h1>${esc(agentTitle)}</h1>${systemTabs("agents")}
       <div class="card">
         <div class="row"><b>${esc(p.agent_id)}</b> ${agentStatusPill(p.status)} <span class="small muted">v${esc(p.revision)}</span></div>
         <p>${esc(p.profession?.mandate || "")}</p>
@@ -2682,7 +2792,7 @@ async function agents(arg) {
     <p class="muted">Fiches d’agent fondées sur les preuves. Une méthode n’est validée que par des missions réussies, attribuées et indépendantes.</p>
     <button class="ghost small" id="agent-new">＋ Créer un agent</button>
     ${profiles.length ? profiles.map((p) => `<a class="card" style="display:block" href="#/agents/${encodeURIComponent(p.agent_id)}">
-      <div class="row"><b>${esc(p.profession?.title || p.agent_id)}</b> ${agentStatusPill(p.status)} <span class="small muted">v${esc(p.revision)}</span></div>
+      <div class="row"><b>${esc(p.agent_name ? `${p.agent_name} — ${p.agent_role || p.profession?.title || ""}` : (p.profession?.title || p.agent_id))}</b> ${agentStatusPill(p.status)} <span class="small muted">v${esc(p.revision)}</span></div>
       <div class="small muted">${esc(p.agent_id)} · ${esc(p.profession?.mandate || "")}</div>
       <div class="small">${(p.methods || []).length} méthode(s) · ${(p.missions || []).length} mission(s) observée(s)</div>
     </a>`).join("") : `<div class="card empty">Aucune fiche d’agent. Crée-la avec la CLI : usine agent-profile create …</div>`}`;
@@ -3516,7 +3626,12 @@ function paintVersion(v) {
   const lines = (v.last || []).map((e) => `${e.active ? "✓" : "⏳ après redémarrage"} ${e.title}`);
   const hotLines = v.hot ? `\nRéglages rechargés à chaud : ${v.hot.version} (consignes, usine.toml, composants : pris en compte sans redémarrage, après validation).` + (v.hot.errors?.length ? "\nRefusés, l'ancienne version reste en vigueur :\n- " + v.hot.errors.join("\n- ") : "") : "";
   el.title = `Version de l'usine en cours d'exécution : ${v.loaded}.` + hotLines + (wait ? ` ${wait} correctif(s) fusionné(s) attendent un redémarrage (${v.disk}).` : "") + "\n\n" + lines.join("\n");
-  el.classList.toggle("warn", wait > 0);
+  const dg = v.degraded || [];
+  el.classList.toggle("warn", wait > 0 || dg.length > 0);
+  if (dg.length) {
+    el.textContent += " \u26a0" + dg.length;
+    el.title += "\n\nFonctions secondaires d\u00e9grad\u00e9es (la production continue) :\n" + dg.map((d) => `- ${d.feature} : ${d.error} (${d.count} \u00e9chec(s))`).join("\n");
+  }
 }
 function paintLastRestart(startedAt) {
   const b = document.getElementById("restart-factory"); if (!b || !startedAt) return;
@@ -3619,7 +3734,8 @@ function lifeSay(e) {
   const brace = err.indexOf("{");
   if (brace > 0) err = err.slice(0, brace).trim();
   if (err.length > 170) err = `${err.slice(0, 170).trim()}…`;
-  return `<b>${esc(titreFr(d.title || ""))}</b> a échoué${err ? ` — ${esc(err)}` : ""}`;
+  const who = d.agent_id && d.agent_name ? ` chez ${agentEventHtml(d, d.component)}` : "";
+  return `<b>${esc(titreFr(d.title || ""))}</b> a échoué${who}${err ? ` — ${esc(err)}` : ""}`;
 }
 
 function projectRecapInner(r) {

@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import readcache
+
 # legacy key names, in one place
 K_STATUS = "statut"
 K_PRIORITY = "priorite"
@@ -148,6 +150,17 @@ def load_document(path: str | Path) -> dict[str, Any]:
         doc = {"items": doc}
     doc.setdefault("items", [])
     return doc
+
+
+def load_document_shared(path: str | Path) -> dict[str, Any]:
+    """Same content as `load_document`, kept in memory while the file does not change: READ ONLY
+    (the dashboard rereads it on every request; to write, use `load_document`)."""
+    if not os.path.exists(path):
+        return {"items": []}
+    doc = readcache.load_json(path)
+    if isinstance(doc, list):
+        return {"items": doc}
+    return doc if "items" in doc else {**doc, "items": []}
 
 
 def read_backlog(path: str | Path) -> list[BacklogItem]:

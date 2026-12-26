@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import gpu_lease
+from . import gpu_lease, readcache
 from . import pause as PM
 from .repo import ordre as ORD
 
@@ -69,7 +69,10 @@ def _journal(p: Path, since: str) -> list[dict]:
 def _tickets(d: Path) -> dict[str, dict]:
     out = {}
     for f in (d / "tickets").glob("*.json"):
-        t = _json(f, None)
+        try:
+            t = readcache.load_json(f)  # shared object: read only
+        except Exception:
+            continue
         if isinstance(t, dict) and t.get("id"):
             out[t["id"]] = t
     return out

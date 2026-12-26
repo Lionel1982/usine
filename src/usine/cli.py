@@ -1223,6 +1223,208 @@ def cmd_agent_profile(args) -> None:
         return
 
 
+def cmd_agents(args) -> None:
+    """Agents créés et administrés par l'Usine à partir du registre réel."""
+    from . import agent_roster, equipe
+
+    u = _app(args)
+    try:
+        home = u.settings.home
+        if args.sub == "sync":
+            created = agent_roster.ensure_roster(home, u.registry)
+            if not created:
+                print("aucun nouvel agent créé (roster déjà à jour)")
+                return
+            for row in created:
+                gaps = ", ".join(row.get("gaps") or []) or "aucun"
+                print(
+                    f"created {row['agent_id']} [{row['profession_id']}] "
+                    f"capabilities: {', '.join(row.get('capabilities') or [])}; gaps: {gaps}"
+                )
+            print(f"{len(created)} agent(s) créé(s)")
+            return
+        if args.sub == "review":
+            apply = bool(getattr(args, "apply", False))
+            decisions = agent_roster.review_roster(home, u.store, apply=apply)
+            if not decisions:
+                print("aucune décision : aucune preuve ne déclenche de règle")
+                return
+            for decision in decisions:
+                state = "appliquée" if decision.get("applied") else "proposition (dry-run)"
+                print(f"{decision['action']} {decision['agent_id']} — {state} — {decision['summary']}")
+                print(
+                    f"  preuves tickets={decision.get('evidence_ticket_ids') or []} "
+                    f"taches={decision.get('evidence_task_ids') or []}"
+                )
+                if decision.get("applied"):
+                    print(
+                        f"  révision {decision.get('revision_before')} -> {decision.get('revision')} "
+                        f"(statut {decision.get('status_after')})"
+                )
+            if not apply:
+                print("dry-run par défaut : relancer avec --apply pour appliquer")
+            return
+        if args.sub == "validators":
+            rows = equipe.validator_coverage(home, u.store, u.registry)
+            if not rows:
+                print("aucune capacité dans le registre")
+                return
+            headers = ("capacité", "classe", "tâches réussies", "validées", "non validées")
+            widths = [len(headers[0]), len(headers[1]), len(headers[2]), len(headers[3]), len(headers[4])]
+            for row in rows:
+                values = (
+                    str(row["capability"]), str(row["classification"]),
+                    str(row["tasks_succeeded"]), str(row["tasks_validated"]),
+                    str(row["tasks_unvalidated"]),
+                )
+                for index, value in enumerate(values):
+                    widths[index] = max(widths[index], len(value))
+            print("  ".join(header.ljust(widths[index]) for index, header in enumerate(headers)))
+            print("  ".join("-" * width for width in widths))
+            for row in rows:
+                values = (
+                    str(row["capability"]), str(row["classification"]),
+                    str(row["tasks_succeeded"]), str(row["tasks_validated"]),
+                    str(row["tasks_unvalidated"]),
+                )
+                print("  ".join(value.ljust(widths[index]) for index, value in enumerate(values)))
+            return
+        if args.sub == "experts":
+            if bool(getattr(args, "merge", False)):
+                apply = bool(getattr(args, "apply", False))
+                merges = agent_roster.merge_expert_profiles(home, apply=apply)
+                if not merges:
+                    print("aucune fiche d'expert active à fusionner")
+                for retitle in agent_roster.retitle_expert_canonicals(home, apply=apply):
+                    state = f"retitrée (v{retitle.get('revision')})" if retitle["applied"] else "proposition (dry-run)"
+                    print(f"titre {retitle['agent_id']}: « {retitle['before']} » -> « {retitle['after']} » — {state}")
+                if not merges:
+                    return
+                for merge in merges:
+                    print(
+                        f"groupe {merge['key']}: {merge['before']} fiche(s) avant -> "
+                        f"{merge['after']} fiche(s) après — canonique {merge['canonical_id']} "
+                        f"({merge['canonical_label']})"
+                    )
+                    if merge.get("aliases"):
+                        print("  alias ajoutés : " + ", ".join(merge["aliases"]))
+                    for duplicate in merge.get("duplicates") or []:
+                        state = (
+                            f"retirée (v{duplicate.get('revision')})"
+                            if merge.get("applied") else "proposition (dry-run)"
+                        )
+                        print(
+                            f"  doublon {duplicate['agent_id']} ({duplicate['label']}) — "
+                            f"{state} — {duplicate['summary']}"
+                        )
+                if not apply:
+                    print("dry-run par défaut : relancer avec --merge --apply pour appliquer")
+                else:
+                    print("fusion appliquée : aucune fiche supprimée, historique conservé")
+                return
+            rules, _rules_source = equipe.load_rules(home)
+            label_counts: dict[str, int] = {}
+            label_focus: dict[str, dict[str, int]] = {}
+            for task in u.store.find(Task):
+                if str(getattr(task, "capability", "") or "") != "review.expert":
+                    continue
+                params = task.params if isinstance(task.params, dict) else {}
+                expert = params.get("expert") if isinstance(params.get("expert"), dict) else {}
+                raw_label = " ".join(str(expert.get("name") or "").split())
+                if not agent_roster.expert_domain_key(raw_label):
+                    continue
+                label_counts[raw_label] = label_counts.get(raw_label, 0) + 1
+                focus = " ".join(str(expert.get("focus") or "").split())
+                if focus:
+                    focus_bucket = label_focus.setdefault(raw_label, {})
+                    focus_bucket[focus] = focus_bucket.get(focus, 0) + 1
+            if not label_counts:
+                print("aucune tâche review.expert avec un domaine nommé")
+                return
+            min_tasks = max(0, int(getattr(args, "min_tasks", 3)))
+            apply = bool(getattr(args, "apply", False))
+            rows = []
+            for group in agent_roster.group_expert_labels(label_counts, rules):
+                members = group["members"]
+                label = str(group["canonical_label"])
+                focus_counts: dict[str, int] = {}
+                for member_label, _count in members:
+                    for value, count in (label_focus.get(str(member_label)) or {}).items():
+                        focus_counts[value] = focus_counts.get(value, 0) + int(count)
+                focus = (
+                    sorted(focus_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+                    if focus_counts else ""
+                )
+                key = agent_roster.expert_domain_key(label, home) or group["key"]
+                rows.append({
+                    "key": key, "label": label, "focus": focus,
+                    "tasks": sum(int(count) for _member, count in members),
+                })
+            rows.sort(key=lambda row: (-row["tasks"], row["key"]))
+            for row in rows:
+                existing = agent_roster.find_expert_profile(home, row["key"])
+                status = f"fiche {existing['agent_id']}" if existing else "fiche absente"
+                print(f"{row['key']}: {row['tasks']} tâche(s) — {row['label']} — {status}")
+                if apply and not getattr(args, "merge", False) and row["tasks"] >= min_tasks and existing is None:
+                    profile = agent_roster.ensure_expert(home, row["label"], row["focus"])
+                    if profile:
+                        print(f"  créée: {profile['agent_id']} (v{profile['revision']})")
+            if not apply:
+                print(f"dry-run par défaut (seuil {min_tasks}) : relancer avec --apply pour créer les fiches")
+            else:
+                print(f"seuil {min_tasks} : aucune tâche existante modifiée")
+            return
+    finally:
+        u.close()
+
+
+def cmd_team(args) -> None:
+    """Choix d'équipe en lecture seule (dry-run) : stratégie, équipe, difficulté, lacunes, scores."""
+    from . import patterns, team_selection
+
+    u = _app(args)
+    try:
+        explicit = str(getattr(args, "explicit", "") or "")
+        before = patterns.choose(args.request)
+        result = team_selection.choose_team(
+            args.request,
+            explicit=explicit,
+            registry=u.registry,
+            home=u.settings.home,
+            store=u.store,
+        )
+        print(f"stratégie avant (patterns.choose) : {before}")
+        print(f"stratégie choisie : {result['pattern']}")
+        if result["pattern"] in patterns.PATTERNS:
+            print(f"  {patterns.PATTERNS[result['pattern']]['title']} — {patterns.PATTERNS[result['pattern']]['summary']}")
+        difficulty = result.get("difficulty") or {}
+        print(
+            f"difficulté : {difficulty.get('level', '?')} "
+            f"({float(difficulty.get('score') or 0.0):.2f})"
+        )
+        for factor in difficulty.get("factors") or []:
+            print(f"  - {factor}")
+        team = result.get("team") or []
+        print("équipe :" if team else "équipe : aucune")
+        for member in team:
+            print(
+                f"  - {member.get('name', '')} [{member.get('agent_id', '')}] "
+                f"{member.get('role', '')} : {member.get('why', '')}"
+            )
+        gaps = result.get("gaps") or []
+        print("lacunes de capacité : " + (", ".join(gaps) if gaps else "aucune"))
+        print("scores :")
+        for name, row in (result.get("scores") or {}).items():
+            score = float(row.get("score") or 0.0) if isinstance(row, dict) else float(row or 0.0)
+            detail = str(row.get("detail") or "") if isinstance(row, dict) else ""
+            print(f"  - {name}: {score:.3f} — {detail}")
+        print(f"pourquoi : {result.get('why', '')}")
+        if result.get("fallback"):
+            print("repli sûr : oui (patterns.choose inchangé)")
+    finally:
+        u.close()
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="usine", description="Local-first production orchestrator")
     p.add_argument("--home", help="home folder (default: $USINE_HOME or ~/.usine)")
@@ -1552,6 +1754,28 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--by", default="owner")
     s.add_argument("--reason", default="")
     s.set_defaults(fn=cmd_agent_profile)
+
+    ag = sub.add_parser("agents", help="agents créés et administrés par l'Usine (registre réel)")
+    ags = ag.add_subparsers(dest="sub", required=True)
+    s = ags.add_parser("sync", help="créer une fiche par métier réellement présent dans le registre")
+    s.set_defaults(fn=cmd_agents)
+    s = ags.add_parser("review", help="examiner les résultats réels et proposer/appliquer les décisions par rôle")
+    s.add_argument("--apply", action="store_true", help="appliquer les décisions dans de nouvelles révisions versionnées")
+    s.set_defaults(fn=cmd_agents)
+    s = ags.add_parser("validators", help="couverture des validateurs par capacité et tâches validées/non validées")
+    s.set_defaults(fn=cmd_agents)
+    s = ags.add_parser("experts", help="domaines d'expert vus dans les tâches review.expert (dry-run par défaut)")
+    s.add_argument("--min-tasks", type=int, default=3, help="créer une fiche seulement pour un domaine vu au moins N fois")
+    s.add_argument("--merge", action="store_true", help="fusionner les fiches d'experts synonymes existantes (dry-run par défaut)")
+    s.add_argument("--apply", action="store_true", help="créer les fiches des domaines au-dessus du seuil")
+    s.set_defaults(fn=cmd_agents)
+
+    tm = sub.add_parser("team", help="choix d'équipe selon capacités, difficulté et fiabilité (dry-run)")
+    tms = tm.add_subparsers(dest="sub", required=True)
+    s = tms.add_parser("choose", help="afficher stratégie, équipe, difficulté, lacunes, scores et pourquoi")
+    s.add_argument("request", help="demande en texte libre")
+    s.add_argument("--explicit", default="", help="stratégie explicite (plan_execute, supervisor, parallel_fan_out)")
+    s.set_defaults(fn=cmd_team)
 
     args = p.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # a cp1252 Windows console must never kill the process

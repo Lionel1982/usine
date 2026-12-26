@@ -320,3 +320,47 @@ def test_replan_keeps_succeeded_task_and_does_not_recreate_it(app):
     assert any(t.capability == "plan.request" and t.params.get("replan") for t in tasks)
     assert [t.id for t in tasks if t.id == good.id] == [good.id]
     assert app.store.require(Task, good.id).status == TaskStatus.SUCCEEDED
+
+
+MULTI_REQUEST = (
+    "Une figurine 3D d'une aventurière elfe à partir d'une image, "
+    "avec une page web de présentation et une musique d'ambiance"
+)
+
+
+def _plan_with_selection_mode(tmp_path, monkeypatch, mode):
+    import json as _json
+
+    from usine import team_selection
+
+    monkeypatch.setattr(team_selection, "BACKGROUND_OBSERVATION", False)
+    application = build(load(tmp_path / f"home-{mode}"))
+    try:
+        folder = application.settings.home / "equipe"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "regles.json").write_text(_json.dumps({"selection": {"mode": mode}}), encoding="utf-8")
+        ticket = application.engine.create_ticket(MULTI_REQUEST)
+        task = Task(ticket_id=ticket.id, title="plan", capability="plan.request")
+        monkeypatch.setattr(planner, "ask_json", lambda *a, **k: _plan_answer(task))
+        monkeypatch.setattr(planner, "choose_line", lambda *a: SimpleNamespace(sure=False, line="unknown", why=""))
+        ctx = _planner_ctx(application, task)
+        ctx.inputs["request"] = MULTI_REQUEST
+        result = planner.plan(ctx)
+        observed = application.store.events(ticket_id=ticket.id, type="team.selection.observed")
+        tasks = [(t["title"], t["capability"]) for t in result.new_tasks]
+        return result.outputs["pattern"], tasks, observed, patterns.pattern_of(application.store, ticket.id)
+    finally:
+        application.close()
+
+
+def test_observation_mode_keeps_exactly_the_current_plan_and_logs_the_recommendation(tmp_path, monkeypatch):
+    off_pattern, off_tasks, off_events, _ = _plan_with_selection_mode(tmp_path, monkeypatch, "off")
+    observe_pattern, observe_tasks, observe_events, stored = _plan_with_selection_mode(tmp_path, monkeypatch, "observe")
+    assert off_pattern == observe_pattern == patterns.choose(MULTI_REQUEST) == stored
+    assert off_tasks == observe_tasks
+    assert off_events == []
+    assert len(observe_events) == 1
+    data = observe_events[0].data
+    assert data["applied_pattern"] == observe_pattern and data["mode"] == "observe"
+    assert data["recommended_pattern"] in patterns.PATTERNS
+    assert data["compute_ms"] >= 0 and "team" in data and "scores" in data

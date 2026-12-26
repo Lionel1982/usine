@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import drain, health, preempt, review, skills
+from . import degraded, drain, health, preempt, review, skills
 from . import pause as PM
 from .adapters.base import AdapterError, CardBusy, ModelUnavailable, PlanTooLargeError, Result, RunContext, TransientError
 from .artifacts import ArtifactStore
@@ -47,6 +47,33 @@ def failure_kind_of(error: AdapterError) -> str:
     if isinstance(error, ModelUnavailable):
         return "environment"
     return "environment" if is_connection_error(str(error)) else "component"
+
+
+def ensure_task_agent(store: Any, home: str | Path | None, task: Task) -> Task:
+    """Attribue la tâche au rôle de métier qui porte sa capacité, sans jamais remplacer un agent_id présent.
+
+    Jamais bloquant : toute erreur laisse la tâche inchangée.
+    """
+    params = task.params if isinstance(task.params, dict) else {}
+    if str(params.get("agent_id") or "").strip():
+        return task
+    if not home:
+        return task
+    try:
+        from . import agent_roster
+
+        profile = agent_roster.agent_for_task(home, task)
+        if not isinstance(profile, dict):
+            return task
+        agent_id = str(profile.get("agent_id") or "").strip()
+        if not agent_id:
+            return task
+        updated = task.model_copy(update={"params": {**params, "agent_id": agent_id}})
+        store.put(updated)
+        return updated
+    except Exception:
+        log.warning("attribution d'agent impossible pour la tâche %s", getattr(task, "id", "?"), exc_info=True)
+        return task
 
 
 FAST_LANE_PROBES_PER_TICK = 3  # a probe takes a second or two: a few per tick, never the whole queue at once
@@ -98,8 +125,10 @@ class Orchestrator:
             from . import capability_engine
 
             capability_engine.bind(self)
-        except Exception:
-            pass
+            degraded.recovered("capability_engine.bind")
+        except Exception as e:  # never blocks the factory, but says so (and is retried by tick)
+            degraded.failed("capability_engine.bind", e)
+            degraded.register_retry("capability_engine.bind", lambda: __import__("usine.capability_engine", fromlist=["bind"]).bind(self))
         self._preempted: dict[str, float] = {}  # occupant -> when to cut it if it is still there (0 = already cut)
         self.last_preempt: dict | None = None  # shown on the dashboard
         self.last_machine: dict | None = None  # RAM/commit guard state shown on the dashboard
@@ -132,10 +161,10 @@ class Orchestrator:
             from . import capability_engine
 
             capability_engine.tick(self)
-        except Exception:
-            import logging
-
-            logging.getLogger("usine.capability_engine").warning("capability tick failed", exc_info=True)
+            degraded.recovered("capability_engine.tick")
+        except Exception as e:
+            degraded.failed("capability_engine.tick", e)
+        degraded.retry_due()
         try:  # scheduled / recurring missions become ordinary tickets (never blocks the loop)
             from . import missions
 
@@ -652,8 +681,8 @@ class Orchestrator:
                 from . import capability_engine
 
                 capability_engine.record_production(self, task, component_id, ok, duration_s, detail)
-            except Exception:
-                pass
+            except Exception as e:  # the skill registry then misses this run: visible as a degraded feature
+                degraded.failed("capability_engine.record_production", e)
             ticket = self.engine.store.get(Ticket, task.ticket_id)
             skills.remember(self.home, task.capability, component_id, ok, detail, ticket.title if ticket else "")
 
@@ -671,8 +700,8 @@ class Orchestrator:
                     if capability_engine.hold_for_alternative(self, task, ruled_out):
                         self._note_waiting(task, f"searching for an alternative skill for {task.capability} ({'; '.join(ruled_out[:2])})")
                         return False
-                except Exception:
-                    pass
+                except Exception as e:
+                    degraded.failed("capability_engine.hold_for_alternative", e)
                 runs = sorted(self.engine.store.find(Run, task_id=task.id, status=RunStatus.FAILED), key=lambda r: r.started_at)
                 last = f"; last error: {runs[-1].error[:300]}" if runs else ""
                 self.engine.fail_task(task.id, f"every capable component already failed ({len(ruled_out)}){last}")
@@ -757,6 +786,8 @@ class Orchestrator:
                 self._note_waiting(task, f"{m.id}: " + (self.resources.why_not(req) or "resources busy"))
                 continue
             try:
+                home = self.home or getattr(self.settings, "home", None)
+                task = ensure_task_agent(self.engine.store, home, task)
                 mode = "isolated" if m.execution.config.get("isolate_worker") else "thread_pool"
                 adapter_name = f"{type(cand.adapter).__module__}.{type(cand.adapter).__qualname__}"
                 run = self.engine.start_run(task.id, m.id, m.version, reason=f"{cand.reason}; execution_mode={mode}; adapter={adapter_name}",
@@ -1039,6 +1070,7 @@ class Orchestrator:
             settings=self.settings,
             catalogue=runtime_catalogue,
             gate=self.gate,
+            registry=self.registry,
             progress_file=(self.home or self.workdir) / "progress" / f"{run_id}.json",
             state_dir=(self.home or self.workdir) / "state" / task.id,
         )
@@ -1094,8 +1126,8 @@ class Orchestrator:
                 from . import capability_engine
 
                 capability_engine.mark_loaded(self, cand.manifest.id, ctx)
-            except Exception:
-                pass
+            except Exception as e:
+                degraded.failed("capability_engine.mark_loaded", e)
             new_tasks = [Task.model_validate({**t, "ticket_id": task.ticket_id}) for t in result.new_tasks]
             continuation = [Task.model_validate({**t, "ticket_id": task.ticket_id}) for t in result.continuation]
             self._card_busy_streak.pop(task.id, None)

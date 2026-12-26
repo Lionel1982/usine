@@ -131,7 +131,7 @@ def normalise_decision(
     from . import agent_profiles
 
     catalogue = catalogue or {}
-    profiles = agent_profiles.list_profiles(home) if home else []
+    profiles = [p for p in agent_profiles.list_profiles(home) if str(p.get("status") or "") != "retire"] if home else []
     by_agent = {str(p.get("agent_id") or ""): p for p in profiles}
     raw = raw if isinstance(raw, dict) else {}
 
@@ -218,9 +218,9 @@ def normalise_decision(
             "message": f"plusieurs fiches exercent {raw_pid or raw_title!r} : {', '.join(candidates)}",
         })
 
-    primary_caps = capabilities_of(primary_matches or ([by_agent[primary_agent]] if primary_agent in by_agent else []))
-    if not primary_caps:
-        primary_caps = _strings(raw_primary_caps)
+    primary_caps = _strings(raw_primary_caps) or capabilities_of(
+        primary_matches or ([by_agent[primary_agent]] if primary_agent in by_agent else [])
+    )
     primary = {
         "profession_id": raw_pid or (_norm(raw_title) if raw_title else ""),
         "title": raw_title or raw_pid,

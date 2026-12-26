@@ -378,3 +378,60 @@ def sheet_guard(ctx: RunContext, files: list[Path], regen: Callable[[str], list[
         current = more
     n, k, best, problems = min(tries, key=lambda t: (t[0], t[1]))
     return best, {"sheet_problems": [t[0] for t in tries], "kept_attempt": k, "remaining": problems}
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+# 26/12 (the owner, planche « face + 3 fois le meme profil ») : le generateur d'images dessine mal une planche 4 vues en UNE image
+# (une rangee, des profils repetes, pas de dos). Studio creation ne le demandait jamais : UNE vue par image, a partir de la meme
+# reference. La planche 2x2 est donc COMPOSEE ici de quatre images separees (face, dos, gauche, droite) : la grille est exacte
+# par construction et chaque vue est demandee pour elle-meme.
+
+SHEET_VIEWS = (
+    ("front", "FRONT view, the character facing the viewer, seen exactly from the front"),
+    ("back", "BACK view, the character seen exactly from behind: we see the back of the head and of the clothes, the face is NOT visible"),
+    ("left", "LEFT SIDE profile view, the character seen exactly from its left side (90 degrees), looking to the left of the picture"),
+    ("right", "RIGHT SIDE profile view, the character seen exactly from its right side (90 degrees), looking to the right of the picture"),
+)
+
+
+def view_prompt(base: str, view: str) -> str:
+    desc = dict(SHEET_VIEWS)[view]
+    return (f"{base}. Draw the EXACT SAME character as the attached picture (same face, hairstyle, outfit, colours, proportions) as a "
+            f"{desc}. Standing straight, the whole body visible from head to toe with space around it, one single character, "
+            "plain white background, no shadow, no text, no other view.")
+
+
+def _crop_figure(im: Any) -> Any:
+    """The figure of a white-background picture, cropped to its bounding box (the whole picture if nothing is found)."""
+
+    g = im.convert("L").point(lambda v: 255 if v < 215 else 0)
+    box = g.getbbox()
+    return im.crop(box) if box else im
+
+
+def compose_sheet(views: dict[str, Path], out: Path, size: int = 1024) -> Path:
+    """The four views on a white square, one per quadrant (front, back / left, right), same figure height, centred, with margins."""
+    from PIL import Image
+
+    half = size // 2
+    figs = {k: _crop_figure(Image.open(p).convert("RGB")) for k, p in views.items()}
+    target_h = int(half * 0.8)
+    sheet = Image.new("RGB", (size, size), "white")
+    for k, (cx, cy) in {"front": (0, 0), "back": (1, 0), "left": (0, 1), "right": (1, 1)}.items():
+        f = figs[k]
+        s = min(target_h / f.height, (half * 0.8) / f.width)
+        f = f.resize((max(1, int(f.width * s)), max(1, int(f.height * s))), Image.LANCZOS)
+        sheet.paste(f, (cx * half + (half - f.width) // 2, cy * half + (half - f.height) // 2))
+    sheet.save(out)
+    return out
+
+
+def views_alike(a: Path, b: Path, limit: float = 0.06) -> bool:
+    """True when two views are practically the same picture (a back view drawn as the front, a profile repeated)."""
+    from PIL import Image, ImageChops
+
+    def small(p: Path):
+        return _crop_figure(Image.open(p).convert("RGB")).resize((48, 96)).convert("L")
+
+    d = ImageChops.difference(small(a), small(b))
+    return sum(d.getdata()) / (48 * 96 * 255) < limit

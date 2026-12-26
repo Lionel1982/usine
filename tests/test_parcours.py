@@ -405,6 +405,100 @@ def test_quest_suggestions_can_be_accepted_or_refused_and_never_require_a_provid
         parcours.quest_suggestion_action(tmp_path, store, registry, "sug_images", "accepter", hardware_profile=hw)
 
 
+def _strings_of(value):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        out = []
+        for key, item in value.items():
+            out.extend(_strings_of(key))
+            out.extend(_strings_of(item))
+        return out
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            out.extend(_strings_of(item))
+        return out
+    return []
+
+
+def _assert_howto(howto):
+    assert isinstance(howto, dict)
+    assert howto["steps"] and all(isinstance(step, str) and step.strip() for step in howto["steps"])
+    primary = howto["primary"]
+    assert primary["label"] and primary["kind"] in {"choose", "prefill", "open", "link"}
+    assert isinstance(howto["validation"], str) and howto["validation"].strip()
+    assert howto["current_step"] is None or isinstance(howto["current_step"], int)
+    if howto["blocked"] is not None:
+        assert howto["blocked"]["reason"].strip() and howto["blocked"]["unblock"].strip()
+    for text in _strings_of(howto):
+        assert "quete" not in text.lower() and "quête" not in text.lower()
+
+
+def test_howto_is_present_on_chapters_quests_and_suggestions_and_chapter1_needs_a_real_choice(tmp_path, store):
+    registry = _registry()
+    hw = _hw(gpu_mb=16000, gpu_name="GPU de test")
+    state = _scan(store, tmp_path, registry, hw)
+    for chapter in state["chapters"]:
+        _assert_howto(chapter["howto"])
+    chapter1 = next(chapter for chapter in state["chapters"] if chapter["id"] == "decouvrir")
+    assert chapter1["status"] == "en_cours"
+    assert chapter1["howto"]["primary"]["kind"] == "choose"
+    state = parcours.quest_create(
+        tmp_path, store, registry, title="Une image pour l’atelier", domain_id="images",
+        target_results=1, hardware_profile=hw,
+    )
+    assert state["quests"]
+    for quest in state["quests"]:
+        _assert_howto(quest["howto"])
+    for suggestion in state["suggestions"]:
+        _assert_howto(suggestion["howto"])
+    assert all(suggestion["howto"]["primary"]["kind"] == "prefill" for suggestion in state["suggestions"])
+
+    chosen = parcours.choose(tmp_path, store, registry, domain_id="software", hardware_profile=hw)
+    chapter1 = next(chapter for chapter in chosen["chapters"] if chapter["id"] == "decouvrir")
+    assert chapter1["status"] == "termine"
+    chapter3 = next(chapter for chapter in chosen["chapters"] if chapter["id"] == "premiere-realisation")
+    _assert_howto(chapter3["howto"])
+    assert chapter3["howto"]["primary"]["kind"] == "prefill"
+    assert chapter3["howto"]["primary"]["domain_id"] == "software"
+    assert chapter3["howto"]["primary"]["prompt"]
+
+
+def test_chapter1_stays_open_with_real_results_until_the_piste_is_really_chosen(tmp_path, store):
+    registry = _registry()
+    hw = _hw(gpu_mb=16000, gpu_name="GPU de test")
+    _scan(store, tmp_path, registry, hw)
+    _produce(store, "Résultat déjà acquis", ["media.image"])
+    before_choice = parcours.get_state(tmp_path, store, registry, hardware_profile=hw)
+    chapter1 = next(chapter for chapter in before_choice["chapters"] if chapter["id"] == "decouvrir")
+    assert chapter1["status"] == "en_cours"
+    assert chapter1["howto"]["primary"]["kind"] == "choose"
+    for chapter in before_choice["chapters"]:
+        _assert_howto(chapter["howto"])
+    chosen = parcours.choose(tmp_path, store, registry, domain_id="software", hardware_profile=hw)
+    chapter1 = next(chapter for chapter in chosen["chapters"] if chapter["id"] == "decouvrir")
+    assert chapter1["status"] == "termine"
+    assert chapter1["howto"]["primary"]["kind"] == "choose"
+
+
+def test_howto_blocked_reason_comes_from_the_real_missing_provider(tmp_path, store):
+    registry = _registry()
+    hw = _hw(gpu_mb=16000, gpu_name="GPU de test")
+    _scan(store, tmp_path, registry, hw)
+    state = parcours.choose(tmp_path, store, registry, domain_id="audio", hardware_profile=hw)
+    chapter3 = next(chapter for chapter in state["chapters"] if chapter["id"] == "premiere-realisation")
+    blocked = chapter3["howto"]["blocked"]
+    assert blocked is not None and "moteur audio absent" in blocked["reason"]
+    assert blocked["href"] == "#/components" and blocked["unblock"]
+    state = parcours.quest_create(
+        tmp_path, store, registry, title="Un son pour l’atelier", domain_id="audio", hardware_profile=hw,
+    )
+    quest = next(item for item in state["quests"] if item["domain_id"] == "audio")
+    assert quest["howto"]["blocked"] is not None
+    assert "moteur audio absent" in quest["howto"]["blocked"]["reason"]
+
+
 def test_ui_uses_the_existing_home_and_registers_the_new_script():
     static = Path(__file__).resolve().parent.parent / "src" / "usine" / "static"
     index = (static / "index.html").read_text(encoding="utf-8")
@@ -465,3 +559,32 @@ def test_web_routes_expose_state_scan_and_choose(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         u.close()
+
+def test_search_domain_skills_explains_a_missing_documents_capability(monkeypatch, tmp_path):
+    """The Atelier can research a missing route without installing it: chosen package, licence, install method and can_add."""
+    from types import SimpleNamespace
+
+    from usine import parcours, techresearch
+
+    candidate = SimpleNamespace(
+        id="pypi:markdown-it-py", name="markdown-it-py", kind="pypi", url="https://pypi.org/project/markdown-it-py/",
+        summary="Python port of markdown-it.", version="4.4.0", license_raw="MIT",
+        license={"category": "permissive", "verified": True}, score=0.95, viable=True,
+        install={"method": "pip", "spec": "markdown-it-py"}, rejected=[],
+    )
+
+    def fake_run(query, **kwargs):
+        return SimpleNamespace(query=query, chosen=candidate.id, candidates=[candidate], rationale="MIT, pip, testable",
+                               path=str(tmp_path / "research.json"))
+
+    monkeypatch.setattr(techresearch, "run", fake_run)
+    domain = {"id": "documents", "title": "Un document ou un fichier utile",
+              "routes": [{"capability": "text.markdown_to_html", "title": "Markdown to HTML", "state": "a_decouvrir",
+                          "reason": "aucun outil enregistre pour cette capacite."}]}
+    out = parcours.search_domain_skills(tmp_path, domain)
+    one = out["results"][0]
+    assert out["domain_id"] == "documents" and one["capability"] == "text.markdown_to_html"
+    assert one["can_add"] is True and one["chosen"]["name"] == "markdown-it-py"
+    assert one["chosen"]["license"] == "MIT" and one["chosen"]["license_verified"] is True
+    assert one["chosen"]["install_method"] == "pip" and "MIT, pip, testable" in one["rationale"]
+

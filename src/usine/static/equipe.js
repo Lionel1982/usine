@@ -31,6 +31,19 @@ function teamShort(text, size = 28) {
   return value.length > size ? value.slice(0, size - 1) + "…" : value;
 }
 
+function teamAgentName(agent) {
+  return (agent && (agent.agent_name || agent.name || agent.agent_id)) || "";
+}
+
+function teamAgentRole(agent) {
+  return (agent && (agent.agent_role || agent.role)) || "";
+}
+
+function teamAgentLabel(agent) {
+  const name = teamAgentName(agent), role = teamAgentRole(agent);
+  return name && role && name !== role ? `${name} — ${role}` : (name || role);
+}
+
 function teamPct(value) { return `${Math.round(Number(value || 0) * 100)} %`; }
 
 function teamAgo(days) {
@@ -135,8 +148,8 @@ function crewAvatar(agent, size = 56) {
   // Style sobre et steampunk discret : même robot à tous les niveaux ; seuls les petits repères
   // mesurés (chevrons du niveau, pastilles des compétences maîtrisées) évoluent, jamais le rôle.
   const rivets = '<circle class="crew-rivet" cx="7" cy="7" r="1"/><circle class="crew-rivet" cx="57" cy="7" r="1"/><circle class="crew-rivet" cx="7" cy="57" r="1"/><circle class="crew-rivet" cx="57" cy="57" r="1"/>';
-  return `<svg class="crew-avatar tint-${tint}" data-role="${esc(role || "general")}" data-level="${esc(level)}" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="${esc("Avatar de " + agent.name + " — " + crewAvatarNote(agent))}">
-    <title>${esc("Avatar de " + agent.name + " — " + crewAvatarNote(agent))}</title>
+  return `<svg class="crew-avatar tint-${tint}" data-role="${esc(role || "general")}" data-level="${esc(level)}" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="${esc("Avatar de " + teamAgentLabel(agent) + " — " + crewAvatarNote(agent))}">
+    <title>${esc("Avatar de " + teamAgentLabel(agent) + " — " + crewAvatarNote(agent))}</title>
     <rect class="crew-frame" x="1" y="1" width="62" height="62" rx="13"/>
     ${rivets}
     <path class="crew-shoulder" d="M13 63 Q15 49 32 49 Q49 49 51 63 Z"/>
@@ -167,29 +180,32 @@ function teamLevelText(agent) {
 
 function teamAgentCard(agent) {
   const next = agent.level.next;
-  const focus = agent.current_mission
-    ? `<span class="crew-live-dot" aria-hidden="true"></span><span><b>En mission</b> · ${esc(agent.current_mission.title)}</span>`
-    : `<span class="crew-state-word">${esc(agent.state_label)}</span><span>${esc(agent.status_reason)}</span>`;
+  const working = agent.team_status === "actif" && agent.current_mission;
+  const focus = working
+    ? `<span class="crew-live-dot" aria-hidden="true"></span><span><b>Au travail</b> · ${esc(agent.current_mission.task_title)} <span class="muted">— ${esc(agent.current_mission.title)}</span></span>`
+    : agent.next_mission
+      ? `<span class="crew-state-word">En attente</span><span>Prochaine mission : ${esc(agent.next_mission.title)} <span class="muted">(${esc(agent.next_mission.task_title)})</span></span>`
+      : `<span class="crew-state-word">${esc(agent.state_label)}</span><span>${esc(agent.status_reason)}</span>`;
   const skills = (agent.top_skills || []).map((capability) => (agent.skills || []).find((item) => item.capability === capability)).filter(Boolean).slice(0, 3);
   const reliability = agent.mission_count ? teamPct(agent.reliability) : "—";
-  return `<a class="crew-card" data-team-status="${esc(agent.team_status)}" href="#/agents/${encodeURIComponent(agent.agent_id)}" aria-label="${esc(agent.name + ", " + agent.team_status_label + ", " + teamLevelText(agent))}">
+  return `<a class="crew-card${working ? " is-working" : ""}" data-team-status="${esc(agent.team_status)}" href="#/agents/${encodeURIComponent(agent.agent_id)}" aria-label="${esc(teamAgentLabel(agent) + ", " + agent.team_status_label + ", " + teamLevelText(agent))}">
     <div class="crew-head">
       ${crewAvatar(agent, 58)}
       <div class="crew-id">
         <div class="crew-kicker">${esc((agent.specialties || []).slice(0, 2).join(" · ") || "Agent")}</div>
-        <div class="crew-name">${esc(agent.name)}</div>
+        <div class="crew-name">${esc(teamAgentLabel(agent))}</div>
         <div class="crew-mandate">${esc(agent.mandate || "Mandat non renseigné.")}</div>
       </div>
       <div class="crew-level" title="${esc("Niveau " + agent.level.number + " : " + agent.level.label)}"><span>NIV.</span><b>${esc(agent.level.number)}</b><small>${esc(agent.level.label)}</small></div>
     </div>
-    <div class="crew-status">${teamStatusPill(agent)} <span class="small muted">${esc(agent.team_status === "actif" ? "sollicité maintenant" : agent.team_status === "disponible" ? "prêt pour une mission" : "à remettre au travail")}</span></div>
-    <div class="crew-current${agent.current_mission ? " is-live" : ""}">${focus}</div>
+    <div class="crew-status">${teamStatusPill(agent)} <span class="small muted">${esc(agent.team_status === "actif" ? "une tâche s’exécute maintenant" : agent.team_status === "en_attente" ? "rien ne s’exécute maintenant" : agent.team_status === "disponible" ? "rien d’assigné" : "à remettre au travail")}</span></div>
+    <div class="crew-current${working ? " is-live" : ""}">${focus}</div>
     <div class="crew-xp">
       <div class="crew-xp-head"><span><b>${esc(agent.xp)}</b> XP</span><span class="small muted">${next ? `vers ${esc(next.label)}` : "palier maximal"}</span></div>
-      <div class="bar" role="progressbar" aria-label="${esc("Progression vers le niveau suivant de " + agent.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${next ? next.percent : 100}"><i style="width:${next ? next.percent : 100}%"></i></div>
+      <div class="bar" role="progressbar" aria-label="${esc("Progression vers le niveau suivant de " + teamAgentLabel(agent))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${next ? next.percent : 100}"><i style="width:${next ? next.percent : 100}%"></i></div>
     </div>
     <div class="crew-skills">${skills.length ? skills.map((skill) => `<span class="crew-skill st-${esc(skill.state)}" title="${esc(skill.state_label + " — " + skill.reason)}">${esc(skill.title)}</span>`).join("") : '<span class="small off">Aucune compétence observée pour l’instant.</span>'}</div>
-    <div class="crew-foot"><span>${esc(agent.mission_count)} mission(s) · fiabilité ${esc(reliability)}${agent.reliability_sample ? "" : " · échantillon faible"}</span><span>${esc(teamAgo(agent.days_since_activity))}</span></div>
+    <div class="crew-foot"><span>${esc((agent.participation_totals || {}).listed ?? agent.mission_count)} mission(s) · fiabilité ${esc(reliability)}${agent.reliability_sample ? "" : " · échantillon faible"}</span><span>${esc(teamAgo(agent.days_since_activity))}</span></div>
   </a>`;
 }
 
@@ -220,7 +236,7 @@ function paintTeamGrid() {
 
 function teamFiltersHtml(summary) {
   const items = [
-    ["tous", "Tous", summary.agent_count], ["actif", "Actifs", summary.active],
+    ["tous", "Tous", summary.agent_count], ["actif", "Au travail", summary.active], ["en_attente", "En attente", summary.waiting || 0],
     ["disponible", "Disponibles", summary.available], ["sous_utilise", "Sous-utilisés", summary.underused],
   ];
   return items.map(([key, label, count]) => `<button type="button" class="team-filter${TEAM.filter === key ? " on" : ""}" data-team-filter="${key}" aria-pressed="${TEAM.filter === key ? "true" : "false"}">${esc(label)} <span>${esc(count)}</span></button>`).join("");
@@ -246,11 +262,12 @@ function teamEventsHtml(events, limit = 9) {
 function teamGmHtml(data) {
   const gm = data.game_master || {};
   const recs = (gm.recommendations || []).slice(0, 4);
-  const underused = (gm.signals?.underused || []).map((item) => `<li>${esc(item.name)} — ${esc(item.reason)}</li>`).join("");
+  const underused = (gm.signals?.underused || []).map((item) => `<li>${esc(item.agent_name ? `${item.agent_name}${item.agent_role ? ` — ${item.agent_role}` : ""}` : item.name)} — ${esc(item.reason)}</li>`).join("");
   const recHtml = recs.length ? recs.map((item) => `<div class="gm-rec">
-      <div class="gm-rec-head"><span class="gm-priority">${esc(TEAM_PROGRAM_KIND[item.kind] || item.kind)}</span><a href="#/agents/${encodeURIComponent(item.agent_id)}"><b>${esc(item.agent_name)}</b></a></div>
+      <div class="gm-rec-head"><span class="gm-priority">${esc(TEAM_PROGRAM_KIND[item.kind] || item.kind)}</span><a href="#/agents/${encodeURIComponent(item.agent_id)}"><b>${esc(item.agent_role ? `${item.agent_name} — ${item.agent_role}` : item.agent_name)}</b></a></div>
       <div class="gm-rec-title">${esc(item.title)}</div>
       <div class="gm-rec-why">${esc(item.why)}</div>
+      ${window.UX && window.UX.howtoHtml ? window.UX.howtoHtml(item.howto, { open: false }) : ""}
     </div>`).join("") : `<div class="empty">Aucune action prioritaire pour l’instant.</div>`;
   return `<section class="card team-gm-card">
     <div class="team-card-head"><div><span class="team-kicker">Game Master · règles locales</span><h2>Conseiller d’équipe</h2></div><span class="team-rule-tag">déterministe</span></div>
@@ -268,11 +285,9 @@ function teamRulesHtml(data) {
   const activity = rules.activity || {};
   const levelLines = (rules.levels || []).slice(1).map((level) => {
     const bits = [];
-    if (level.min_successes != null) bits.push(`${level.min_successes} réussite(s)`);
-    if (level.min_mastered_skills != null) bits.push(`${level.min_mastered_skills} compétence(s) maîtrisée(s)`);
-    if (level.min_reliability != null) bits.push(`fiabilité ≥ ${teamPct(level.min_reliability)}`);
-    if (level.min_mastered_domains != null) bits.push(`${level.min_mastered_domains} domaine(s)`);
-    if (level.min_transmissible_methods != null) bits.push(`${level.min_transmissible_methods} méthode(s) réutilisable(s)`);
+    if (level.min_tasks != null) bits.push(`${level.min_tasks} tâche(s) validée(s)`);
+    if (level.min_points != null) bits.push(`${level.min_points} point(s) d’XP`);
+    if (level.min_missions != null) bits.push(`${level.min_missions} mission(s) réussie(s)`);
     return `<li><b>Niveau ${esc(level.level)} — ${esc(level.label)} :</b> ${esc(bits.join(" · "))}</li>`;
   }).join("");
   const overrides = Object.keys(validation.overrides || {});
@@ -280,7 +295,7 @@ function teamRulesHtml(data) {
     <summary><span><b>Comment l’équipe est-elle calculée ?</b> <span class="small muted">Règles, sources et limites</span></span><span class="team-rule-tag">lisible</span></summary>
     <div class="team-rules-body">
       <div class="team-rules-grid">
-        <div><h3>XP — expérience accumulée</h3><p>${esc(rules.explanation?.xp || "")}</p><p class="small muted">Base ${esc(xp.base_success)} XP · ${esc(xp.per_criterion)} XP par critère (max. ${esc(xp.max_criteria_counted)}) · ${esc(xp.per_method)} XP par méthode mobilisée (max. ${esc(xp.max_methods_counted)}) · bonus « tous critères » ${esc(xp.all_criteria_bonus)} XP.</p></div>
+        <div><h3>XP — expérience accumulée</h3><p>${esc(rules.explanation?.xp || "")}</p><p class="small muted">Base ${esc(xp.base_min)} à ${esc(xp.base_max)} XP par tâche réussie selon la difficulté mesurée (jamais doublée) · qualité 0.50 à 1.00 · répétition plancher ${esc(xp.repeat_floor)} · nouveauté ${esc(xp.novelty_bonus)} XP · plafond ${esc(xp.max_task_xp_per_ticket)} XP par agent et par mission · bonus de mission réussie ${esc(xp.mission_bonus)} XP une fois par agent participant.</p></div>
         <div><h3>Niveau — maturité opérationnelle</h3><p>${esc(rules.explanation?.level || "")}</p><ul class="team-rules-list">${levelLines}</ul></div>
         <div><h3>Validation d’une compétence</h3><p>${esc(rules.explanation?.mastery || "")}</p><p class="small muted">Seuils par défaut : ${esc(validation.min_successes)} réussites sur ${esc(validation.min_distinct_requests)} demandes distinctes, fiabilité ≥ ${esc(teamPct(validation.min_reliability))}. ${overrides.length ? `${overrides.length} capacité(s) ont un seuil déclaré spécifique.` : "Aucun seuil spécifique déclaré."}</p></div>
         <div><h3>Activité et relations</h3><p class="small">Sous-utilisation : aucune activité depuis ${esc(activity.underused_after_days)} j, ou moins de deux missions après ${esc(activity.thin_activity_min_age_days)} j ; grâce de ${esc(activity.new_agent_grace_days)} j pour un nouvel agent. Affinité : au moins ${esc(activity.affinity_min_shared)} missions communes, ${esc(activity.affinity_min_successes)} réussies ensemble et ${esc(teamPct(activity.affinity_min_quality))} de qualité.</p><p class="small muted">${esc(rules.explanation?.relations || "")}</p></div>
@@ -299,7 +314,7 @@ function teamRulesHtml(data) {
 function teamSummaryHtml(data) {
   const s = data.summary;
   return `<div class="team-kpis">
-    ${teamKpi("Agents", s.agent_count, `${s.active} actif(s) · ${s.available} disponible(s) · ${s.underused} sous-utilisé(s)`)}
+    ${teamKpi("Agents", s.agent_count, `${s.active} au travail · ${s.waiting || 0} en attente · ${s.available} disponible(s) · ${s.underused} sous-utilisé(s)`)}
     ${teamKpi("Missions réussies", s.successful_missions, `${s.missions} mission(s) observée(s) · ${s.failures} non réussie(s)`)}
     ${teamKpi("Fiabilité d’équipe", s.missions ? teamPct(s.reliability) : "—", "réussites / missions observées")}
     ${teamKpi("Compétences maîtrisées", s.mastered_skills, `${s.transmissible_methods} méthode(s) réutilisable(s)`)}
@@ -321,7 +336,7 @@ function teamEquipeBody(data) {
     <section class="card team-feed"><div class="team-card-head"><div><span class="team-kicker">Journal d’équipe</span><h2>Ce qui vient de se passer</h2></div><span class="team-rule-tag">${(data.events || []).length}</span></div>${teamEventsHtml(data.events || [], 9)}</section>
   </aside>`;
   return `${teamSummaryHtml(data)}
-    <div class="team-overview-note"><span><b>${esc(s.active)}</b> agent(s) sur le pont</span><span><b>${esc(s.underused)}</b> à ne pas laisser stagner</span><span><b>${esc(s.quests_active || 0)}</b> mission(s) en cours</span><span class="muted">Lecture dérivée des preuves de l’Usine, actualisée avec la page.</span></div>
+    <div class="team-overview-note"><span><b>${esc(s.active)}</b> agent(s) au travail (une tâche s’exécute)</span><span><b>${esc(s.underused)}</b> à ne pas laisser stagner</span><span><b>${esc(s.quests_active || 0)}</b> mission(s) en cours</span><span class="muted">Lecture dérivée des preuves de l’Usine, actualisée avec la page.</span></div>
     <div class="team-layout">
       <div>
         <div class="team-toolbar"><div class="team-filters" role="group" aria-label="Filtrer les agents">${teamFiltersHtml(s)}</div><span class="small muted" id="team-grid-count">${teamFilteredAgents().length} agent(s) affiché(s)</span></div>
@@ -368,10 +383,10 @@ function teamNetworkSvg(agents, relations) {
   const nodes = agents.map((agent, i) => {
     const [x, y] = positions[i];
     const selected = TEAM.selected.includes(agent.agent_id) ? " sel" : "";
-    return `<g class="team-node ts-${esc(agent.team_status)}${selected}" transform="translate(${x} ${y})" tabindex="0" role="button" data-team-agent="${esc(agent.agent_id)}" aria-label="${esc("Agent " + agent.name + " : " + agent.team_status_label + ", " + teamLevelText(agent))}">
-      <title>${esc(agent.name + " — " + agent.state_label + " · " + teamLevelText(agent))}</title>
-      <circle class="node-disc" r="30"/><text class="node-initials" y="5" text-anchor="middle">${esc(teamInitials(agent.name))}</text>
-      <text class="node-name" y="49" text-anchor="middle">${esc(teamShort(agent.name, 27))}</text>
+    return `<g class="team-node ts-${esc(agent.team_status)}${selected}" transform="translate(${x} ${y})" tabindex="0" role="button" data-team-agent="${esc(agent.agent_id)}" aria-label="${esc("Agent " + teamAgentLabel(agent) + " : " + agent.team_status_label + ", " + teamLevelText(agent))}">
+      <title>${esc(teamAgentLabel(agent) + " — " + agent.state_label + " · " + teamLevelText(agent))}</title>
+      <circle class="node-disc" r="30"/><text class="node-initials" y="5" text-anchor="middle">${esc(teamInitials(teamAgentName(agent)))}</text>
+      <text class="node-name" y="49" text-anchor="middle">${esc(teamShort(teamAgentName(agent), 27))}</text>
       <text class="node-level" y="63" text-anchor="middle">Niv. ${esc(agent.level.number)} · ${esc(teamShort(agent.team_status_label, 14))}</text>
     </g>`;
   }).join("");
@@ -392,10 +407,10 @@ function teamRelationInspectorHtml(data) {
     return `<div class="team-rel-empty"><span class="team-kicker">Inspecteur de relation</span><h2>Choisir deux agents</h2><p class="muted">Cliquez un premier agent dans le réseau, puis un second — ou choisissez directement un lien ci-contre. La fréquence des collaborations et leur qualité sont examinées séparément.</p></div>`;
   }
   if (chosen.length === 1) {
-    return `<div class="team-rel-empty"><span class="team-kicker">Premier agent</span><h2>${esc(chosen[0].name)}</h2><p class="muted">Choisissez maintenant un second agent pour examiner leur relation réelle.</p><div class="row" style="margin-top:10px">${crewAvatar(chosen[0], 50)}${teamStatusPill(chosen[0])}</div></div>`;
+    return `<div class="team-rel-empty"><span class="team-kicker">Premier agent</span><h2>${esc(teamAgentLabel(chosen[0]))}</h2><p class="muted">Choisissez maintenant un second agent pour examiner leur relation réelle.</p><div class="row" style="margin-top:10px">${crewAvatar(chosen[0], 50)}${teamStatusPill(chosen[0])}</div></div>`;
   }
   if (!TEAM.relation) {
-    return `<div class="team-rel-empty"><span class="team-kicker">Relation</span><h2>${esc(chosen[0].name)} × ${esc(chosen[1].name)}</h2><p class="muted"><span class="spin"></span> Lecture des missions communes…</p></div>`;
+    return `<div class="team-rel-empty"><span class="team-kicker">Relation</span><h2>${esc(teamAgentLabel(chosen[0]))} × ${esc(teamAgentLabel(chosen[1]))}</h2><p class="muted"><span class="spin"></span> Lecture des missions communes…</p></div>`;
   }
   const relation = TEAM.relation;
   const badges = (relation.types || []).map((type) => `<span class="rel-badge rel-${esc(type)}">${esc(TEAM_REL_LABELS[type] || type)}</span>`).join("");
@@ -523,10 +538,11 @@ function teamAgentPageHtml(d) {
       <div class="team-portrait">${crewAvatar(agent, 86)}</div>
       <div class="team-agent-id">
         <span class="team-kicker">Fiche agent · ${esc(specialties.join(" · ") || "sans spécialité déclarée")}</span>
-        <h1>${esc(agent.name)}</h1>
+        <h1>${esc(teamAgentLabel(agent))}</h1>
         <p class="team-mandate">${esc(agent.mandate || "Mandat non renseigné.")}</p>
-        <div class="row">${teamStatusPill(agent)}<span class="team-pill state-pill">${esc(agent.state_label)}</span><span class="team-pill">${esc(teamLevelText(agent))}</span><span class="team-rule-tag">profil v${esc(agent.revision)}</span></div>
-        <div class="team-agent-meta small muted">Créé le ${esc(when(agent.created_at))} · ${esc(agent.current_mission ? "mission en cours : " + agent.current_mission.title : agent.status_reason)}</div>
+        <div class="row">${teamStatusPill(agent)}<span class="team-pill">${esc(teamLevelText(agent))}</span><span class="team-rule-tag">profil v${esc(agent.revision)}</span></div>
+        <div class="team-agent-meta small muted">Créé le ${esc(when(agent.created_at))} · ${esc(agent.status_reason)}${agent.current_mission ? ` <a href="#/tickets/${encodeURIComponent(agent.current_mission.ticket_id)}">voir la mission</a>` : agent.next_mission ? ` <a href="#/tickets/${encodeURIComponent(agent.next_mission.ticket_id)}">voir la mission</a>` : ""}</div>
+        ${agent.last_mission_issue ? `<div class="team-agent-meta small muted">${esc(agent.last_mission_issue.text)} <a href="#/tickets/${encodeURIComponent(agent.last_mission_issue.ticket_id)}">voir la mission</a> · ce n’est pas un état d’activité.</div>` : ""}
         <div class="team-avatar-caption small muted">Avatar : ${esc(crewAvatarNote(agent))}.</div>
       </div>
       <div class="team-agent-actions">
@@ -540,7 +556,7 @@ function teamAgentPageHtml(d) {
     <div class="team-agent-metrics">
       <div><span>Niveau global</span><b>${esc(agent.level.number)}</b><small>${esc(agent.level.label)}</small></div>
       <div><span>Expérience</span><b>${esc(agent.xp)}</b><small>XP cumulée</small></div>
-      <div><span>Missions réussies</span><b>${esc(agent.successful_missions)}</b><small>sur ${esc(agent.mission_count)} observée(s)</small></div>
+      <div><span>Missions réussies</span><b>${esc((agent.participation_totals || {}).succeeded ?? agent.successful_missions)}</b><small>sur ${esc((agent.participation_totals || {}).listed ?? agent.mission_count)} mission(s) · ${esc((agent.participation_totals || {}).running || 0)} en cours</small></div>
       <div><span>Fiabilité</span><b>${agent.mission_count ? esc(teamPct(agent.reliability)) : "—"}</b><small>${agent.reliability_sample ? "échantillon suffisant" : "échantillon faible"}</small></div>
       <div><span>Dernière activité</span><b>${esc(teamAgo(agent.days_since_activity))}</b><small>${esc(agent.last_activity_at ? when(agent.last_activity_at) : "aucune preuve")}</small></div>
     </div>
@@ -603,36 +619,132 @@ function teamSkillNodeHtml(skill) {
   </details>`;
 }
 
-function teamMissionsHtml(agent) {
-  const missions = (agent.missions || []).slice().reverse();
-  if (!missions.length) return `<section class="card"><h2>Missions observées</h2><div class="empty">Aucune mission enregistrée dans la fiche. Les tâches en cours ne comptent pas comme preuves tant que la mission n’est pas observée.</div></section>`;
-  const rows = missions.map((mission) => {
-    const caps = (mission.capabilities || []).slice(0, 5).map((capability) => `<span class="cap">${esc(capability)}</span>`).join(" ");
+const TEAM_MIS = { sort: "last_at", dir: -1, status: "tous", wins: false, agent: null };
+const TEAM_MIS_COLUMNS = [
+  ["last_at", "Dernière activité"], ["title", "Mission"], ["status", "Statut"],
+  ["tasks_succeeded_validated", "Tâches réussies / demandées"], ["xp", "XP gagnés"],
+];
+
+function teamMissionRows(agent) {
+  let rows = (agent.participations || []).slice();
+  if (TEAM_MIS.status !== "tous") rows = rows.filter((mission) => mission.status === TEAM_MIS.status);
+  if (TEAM_MIS.wins) rows = rows.filter((mission) => Number(mission.tasks_succeeded_validated || 0) > 0);
+  const key = TEAM_MIS.sort, dir = TEAM_MIS.dir;
+  const value = (mission) => (key === "title" || key === "status" || key === "last_at") ? String(mission[key] || "") : Number(mission[key] || 0);
+  // tri stable : à égalité on garde l'ordre d'origine (dernière activité décroissante)
+  return rows.map((mission, index) => [mission, index]).sort((a, b) => {
+    const x = value(a[0]), y = value(b[0]);
+    if (x < y) return -dir;
+    if (x > y) return dir;
+    return a[1] - b[1];
+  }).map((pair) => pair[0]);
+}
+
+function teamMissionBodyHtml(agent) {
+  const rows = teamMissionRows(agent);
+  if (!rows.length) return `<tr><td colspan="5" class="empty">Aucune mission ne correspond à ce filtre.</td></tr>`;
+  return rows.map((mission) => {
+    const unvalidated = Number(mission.tasks_unvalidated || 0);
+    const tasksTip = unvalidated > 0
+      ? `${unvalidated} tâche(s) réussie(s) mais non validée(s) : non comptée(s)`
+      : `${mission.tasks_succeeded_validated || 0} tâche(s) réussie(s) et validée(s) sur ${mission.tasks_requested || 0} demandée(s)`;
+    const pill = mission.status === "succeeded" ? '<span class="pill s-succeeded">réussie</span>'
+      : mission.status === "failed" ? '<span class="pill s-failed">non réussie</span>'
+      : `<span class="pill">${esc(mission.status_label)}</span>`;
     return `<tr>
-      <td class="small muted">${esc(when(mission.recorded_at))}</td>
-      <td><a href="#/tickets/${encodeURIComponent(mission.ticket_id)}"><b>${esc(mission.title)}</b></a><div class="small muted">${esc(mission.ticket_id)} · ${esc(mission.attribution === "shared" ? "mission partagée" : "mission attribuée")} · complexité ${esc(mission.complexity)} <span title="${esc(mission.complexity_basis)}">*</span></div><div class="team-mission-caps">${caps}</div></td>
-      <td>${mission.success ? '<span class="pill s-succeeded">réussie</span>' : '<span class="pill s-failed">non réussie</span>'}<div class="small muted">${esc(mission.criteria_satisfied)}/${esc(mission.criteria_total)} critère(s)</div></td>
-      <td><b>${esc(mission.xp.total)}</b> XP<div class="small muted">${esc(mission.method_ids_used.length)} méthode(s)</div></td>
+      <td class="small muted">${esc(when(mission.last_at))}</td>
+      <td><a href="#/tickets/${encodeURIComponent(mission.ticket_id)}"><b>${esc(mission.title)}</b></a><div class="small muted">${esc(mission.ticket_id)}</div></td>
+      <td>${pill}</td>
+      <td title="${esc(tasksTip)}"><b>${esc(mission.tasks_succeeded_validated || 0)}</b>/${esc(mission.tasks_requested || 0)}</td>
+      <td><b>${esc(mission.xp)}</b> XP</td>
     </tr>`;
   }).join("");
-  return `<section class="card"><div class="team-card-head"><div><span class="team-kicker">Histoire mesurée</span><h2>Missions observées</h2></div><span class="team-rule-tag">${missions.length}</span></div>
-    <div class="team-table-wrap"><table class="team-missions-table"><thead><tr><th>Date</th><th>Mission</th><th>Résultat</th><th>XP</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="small off">* La complexité est une estimation dérivée du nombre de critères et de méthodes ; ce n’est pas une mesure externe.</p></section>`;
 }
+
+function teamMissionControlsHtml(agent) {
+  const labels = {};
+  (agent.participations || []).forEach((mission) => { labels[mission.status] = mission.status === "succeeded" ? "réussie" : mission.status === "failed" ? "non réussie" : mission.status_label; });
+  const options = [["tous", "Tous les statuts"]].concat(Object.entries(labels)).map(([key, label]) => `<option value="${esc(key)}"${TEAM_MIS.status === key ? " selected" : ""}>${esc(label)}</option>`).join("");
+  return `<div class="team-mis-controls">
+    <label class="small">Statut <select data-mis-status>${options}</select></label>
+    <label class="small"><input type="checkbox" data-mis-wins${TEAM_MIS.wins ? " checked" : ""}> seulement les missions où il a réussi des tâches</label>
+    <button type="button" class="ghost small" data-mis-best>Missions qui rapportent (XP ↓)</button>
+    <button type="button" class="ghost small" data-mis-reset>Réinitialiser</button>
+  </div>`;
+}
+
+function teamMissionHeadHtml() {
+  return `<tr>${TEAM_MIS_COLUMNS.map(([key, label]) => {
+    const active = TEAM_MIS.sort === key;
+    const arrow = active ? (TEAM_MIS.dir > 0 ? " ▲" : " ▼") : "";
+    return `<th data-mis-sort="${key}" tabindex="0" role="button" aria-sort="${active ? (TEAM_MIS.dir > 0 ? "ascending" : "descending") : "none"}" title="Trier par ${esc(label)}">${esc(label)}${arrow}</th>`;
+  }).join("")}</tr>`;
+}
+
+function teamMissionsHtml(agent) {
+  const rows = (agent.participations || []);
+  const totals = agent.participation_totals || {};
+  if (TEAM_MIS.agent !== agent.agent_id) Object.assign(TEAM_MIS, { sort: "last_at", dir: -1, status: "tous", wins: false, agent: agent.agent_id });
+  TEAM_MIS.data = agent;
+  if (!rows.length) return `<section class="card"><h2>Missions auxquelles l’agent a participé</h2><div class="empty">Aucune tâche de cet agent n’est rattachée à une mission pour l’instant.</div></section>`;
+  const orphan = Number(totals.tasks_without_mission || 0);
+  const note = `${esc(totals.tasks_validated_listed || 0)} tâche(s) validée(s) dans ces missions` + (orphan ? ` + ${esc(totals.tasks_validated_without_mission || 0)} sans mission rattachée (${orphan} tâche(s))` : "") + " = tâches validées du niveau.";
+  return `<section class="card" id="team-missions-section"><div class="team-card-head"><div><span class="team-kicker">Histoire mesurée</span><h2>Missions auxquelles l’agent a participé</h2></div><span class="team-rule-tag" data-mis-count>${teamMissionRows(agent).length} / ${rows.length}</span></div>
+    ${teamMissionControlsHtml(agent)}
+    <div class="team-table-wrap"><table class="team-missions-table"><thead data-mis-head>${teamMissionHeadHtml()}</thead><tbody data-mis-body>${teamMissionBodyHtml(agent)}</tbody></table></div>
+    <p class="small off">${note} Cliquez sur un en-tête pour trier.</p></section>`;
+}
+
+function teamMissionRefresh() {
+  const agent = TEAM_MIS.data;
+  const section = document.getElementById("team-missions-section");
+  if (!agent || !section) return;
+  section.querySelector("[data-mis-head]").innerHTML = teamMissionHeadHtml();
+  section.querySelector("[data-mis-body]").innerHTML = teamMissionBodyHtml(agent);
+  section.querySelector("[data-mis-count]").textContent = `${teamMissionRows(agent).length} / ${(agent.participations || []).length}`;
+  const wins = section.querySelector("[data-mis-wins]"); if (wins) wins.checked = TEAM_MIS.wins;
+  const status = section.querySelector("[data-mis-status]"); if (status) status.value = TEAM_MIS.status;
+}
+
+document.addEventListener("click", (event) => {
+  const head = event.target.closest && event.target.closest("[data-mis-sort]");
+  if (head) {
+    const key = head.dataset.misSort;
+    if (TEAM_MIS.sort === key) TEAM_MIS.dir = -TEAM_MIS.dir; else { TEAM_MIS.sort = key; TEAM_MIS.dir = (key === "title" || key === "status") ? 1 : -1; }
+    teamMissionRefresh(); return;
+  }
+  if (event.target.closest && event.target.closest("[data-mis-best]")) { Object.assign(TEAM_MIS, { sort: "xp", dir: -1, wins: true, status: "tous" }); teamMissionRefresh(); return; }
+  if (event.target.closest && event.target.closest("[data-mis-reset]")) { Object.assign(TEAM_MIS, { sort: "last_at", dir: -1, wins: false, status: "tous" }); teamMissionRefresh(); }
+});
+document.addEventListener("change", (event) => {
+  if (event.target.matches && event.target.matches("[data-mis-wins]")) { TEAM_MIS.wins = event.target.checked; teamMissionRefresh(); }
+  if (event.target.matches && event.target.matches("[data-mis-status]")) { TEAM_MIS.status = event.target.value; teamMissionRefresh(); }
+});
+document.addEventListener("keydown", (event) => {
+  if ((event.key === "Enter" || event.key === " ") && event.target.matches && event.target.matches("[data-mis-sort]")) { event.preventDefault(); event.target.click(); }
+});
 
 function teamLevelHtml(agent, next) {
   const requirements = next ? (next.requirements || []).map((requirement) => {
-    const value = requirement.kind === "ratio" ? teamPct(requirement.value) : requirement.value;
-    const threshold = requirement.kind === "ratio" ? teamPct(requirement.threshold) : requirement.threshold;
-    return `<div class="team-req${requirement.met ? " met" : ""}"><span>${esc(requirement.label)}</span><span>${esc(value)} / ${esc(threshold)}</span></div>`;
+    const value = requirement.value;
+    const threshold = requirement.threshold;
+    const missing = requirement.met ? "" : ` · manque ${esc(requirement.missing ?? "")}`;
+    return `<div class="team-req${requirement.met ? " met" : ""}"><span>${esc(requirement.label)}</span><span>${esc(value)} / ${esc(threshold)}${missing}</span></div>`;
   }).join("") : "";
+  const missing = next ? (next.requirements || []).filter((requirement) => !requirement.met).map((requirement) => `${requirement.label} (manque ${requirement.missing})`).join(" · ") : "";
   const basis = (agent.level.basis || []).map((item) => `<span>${esc(item.label)} : <b>${esc(item.kind === "ratio" ? teamPct(item.value) : item.value)}</b></span>`).join(" · ");
-  const ledger = (agent.xp_ledger || []).slice().reverse().map((entry) => `<div class="team-xp-entry"><div class="spread"><span>${esc(entry.title)}</span><b>${esc(entry.xp)} XP</b></div><div class="small muted">${esc(when(entry.recorded_at))} · ${entry.success ? "réussie" : "non réussie"} · ${esc(entry.criteria_satisfied)}/${esc(entry.criteria_total)} critère(s) · complexité ${esc(entry.complexity)} (estimée)</div><ul>${(entry.terms || []).map((term) => `<li>${esc(term.label)} : ${esc(term.points)} XP — <span class="muted">${esc(term.fact)}</span></li>`).join("")}</ul></div>`).join("") || `<div class="empty">Aucune mission réussie : aucun XP pour l’instant.</div>`;
+  const allEntries = agent.xp_ledger || [];
+  const counted = allEntries.filter((entry) => entry.counted || Number(entry.xp) > 0).sort((x, y) => Number(y.xp) - Number(x.xp));
+  const uncounted = allEntries.filter((entry) => !(entry.counted || Number(entry.xp) > 0));
+  const entryHtml = (entry) => `<div class="team-xp-entry"><div class="spread"><span>${esc(entry.title)}</span><b>${esc(entry.xp)} XP</b></div><div class="small muted">${esc(when(entry.recorded_at))} · ${entry.success ? "réussie" : "non réussie"} · ${esc(entry.criteria_satisfied)}/${esc(entry.criteria_total)} critère(s) · complexité ${esc(entry.complexity)} (estimée)${entry.counted ? "" : ` · ${esc(entry.reason || "non comptée")}`}</div><ul>${(entry.terms || []).map((term) => `<li>${esc(term.label)} : ${esc(term.points)} XP — <span class="muted">${esc(term.fact)}</span></li>`).join("")}</ul></div>`;
+  const ledger = counted.map(entryHtml).join("") || `<div class="empty">Aucune tâche validée : aucun XP pour l’instant.</div>`;
+  const ledgerTitle = `Détail de l’XP — ${counted.length} tâche(s) validée(s) = ${esc(agent.xp)} XP, sur ${allEntries.length} examinée(s)`;
+  const ledgerRest = uncounted.length ? `<details class="team-fold"><summary>${uncounted.length} tâche(s) examinée(s) mais non comptées (0 XP)</summary><div class="team-xp-ledger">${uncounted.slice().reverse().map(entryHtml).join("")}</div></details>` : "";
   return `<section class="card team-level-card">
     <div class="team-level-top"><div><span class="team-kicker">Progression</span><div class="team-level-title"><b>${esc(agent.level.number)}</b><span>${esc(agent.level.label)}</span></div></div><div class="team-xp"><b>${esc(agent.xp)}</b><span>XP cumulée</span></div></div>
-    ${next ? `<div class="team-level-next"><div class="spread"><span class="small muted">Prochain palier : ${esc(next.label)}</span><b class="small">${esc(next.percent)} %</b></div><div class="bar" role="progressbar" aria-label="${esc("Progression vers " + next.label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(next.percent)}"><i style="width:${esc(next.percent)}%"></i></div><div class="team-reqs">${requirements}</div></div>` : `<div class="team-level-next"><b>Palier maximal atteint.</b><p class="small muted">Le niveau reste justifié par les faits observés ci-dessous.</p></div>`}
+    ${next ? `<div class="team-level-next"><div class="spread"><span class="small muted">Prochain palier : ${esc(next.label)}</span><b class="small">${esc(next.percent)} %</b></div><div class="bar" role="progressbar" aria-label="${esc("Progression vers " + next.label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(next.percent)}"><i style="width:${esc(next.percent)}%"></i></div><div class="team-reqs">${requirements}</div>${missing ? `<div class="small muted">Il manque : ${esc(missing)}</div>` : ""}</div>` : `<div class="team-level-next"><b>Palier maximal atteint.</b><p class="small muted">Le niveau reste justifié par les faits observés ci-dessous.</p></div>`}
     <details class="team-fold"><summary>Pourquoi ce niveau ?</summary><p class="small">${esc(agent.level.note)}</p><div class="small team-basis">${basis}</div></details>
-    <details class="team-fold"><summary>Détail de l’XP (${(agent.xp_ledger || []).length})</summary><div class="team-xp-ledger">${ledger}</div></details>
+    <details class="team-fold"><summary>${ledgerTitle}</summary><div class="team-xp-ledger">${ledger}</div>${ledgerRest}</details>
   </section>`;
 }
 
@@ -643,7 +755,7 @@ function teamAdvisorHtml(agent, data) {
     const quest = program.quest;
     const canOpen = Boolean(mission?.available && quest && quest.capability);
     const current = program.current ? `<div class="small muted">État : ${esc(program.current.state.replace(/_/g, " "))} · ${esc(program.current.successes)} réussite(s), ${esc(program.current.distinct_requests)} demande(s), fiabilité ${esc(teamPct(program.current.reliability))}</div>` : "";
-    const mentor = mission?.mentor ? `<div class="small">Mentor possible : <a href="#/agents/${encodeURIComponent(mission.mentor.agent_id)}">${esc(mission.mentor.name)}</a> — ${esc(mission.mentor.why)}</div>` : "";
+    const mentor = mission?.mentor ? `<div class="small">Mentor possible : <a href="#/agents/${encodeURIComponent(mission.mentor.agent_id)}">${esc(mission.mentor.agent_name ? `${mission.mentor.agent_name}${mission.mentor.agent_role ? ` — ${mission.mentor.agent_role}` : ""}` : mission.mentor.name)}</a> — ${esc(mission.mentor.why)}</div>` : "";
     const questRule = program.validation ? `<div class="small muted">Validation : ${esc(program.validation.min_successes)} réussite(s) sur ${esc(program.validation.min_distinct_requests)} demande(s) distincte(s), fiabilité ≥ ${esc(teamPct(program.validation.min_reliability))}.</div>` : "";
     return `<div class="team-program">
       <div class="team-program-head"><span class="program-kind">${esc(TEAM_PROGRAM_KIND[program.kind] || program.kind)}</span>${program.priority === 0 ? '<span class="program-priority">priorité</span>' : ""}</div>
@@ -652,7 +764,8 @@ function teamAdvisorHtml(agent, data) {
       ${current}
       ${mission ? `<div class="team-program-mission"><div class="small">${esc(mission.text)}</div><div class="small off">${esc(mission.availability)}</div>${mentor}</div>` : ""}
       ${questRule}
-      ${quest ? `<div class="team-program-actions"><button type="button" class="primary small" data-team-quest-open="${esc(quest.capability)}" data-team-quest-title="${esc(quest.title)}"${canOpen ? "" : " disabled"}>Ouvrir une mission</button>${mission && !mission.available ? '<span class="small off">À couvrir avant de lancer la mission</span>' : ""}</div>` : ""}
+      ${window.UX && window.UX.howtoHtml ? window.UX.howtoHtml(program.howto, { open: false }) : ""}
+      ${quest ? `<div class="team-program-actions"><button type="button" class="ghost small" data-team-quest-open="${esc(quest.capability)}" data-team-quest-title="${esc(quest.title)}"${canOpen ? "" : " disabled"}>Ouvrir une mission</button>${mission && !mission.available ? '<span class="small off">À couvrir avant de lancer la mission</span>' : ""}</div>` : ""}
     </div>`;
   }).join("");
   return `<section class="card team-advisor">
@@ -674,6 +787,7 @@ function teamQuestsHtml(agent) {
       <div class="small muted">${esc(quest.capability_title || "")} · ${esc(quest.progress?.reason || "")}</div>
       <div class="bar" role="progressbar" aria-label="${esc("Progression de la mission " + quest.title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(progress.percent || 0)}"><i style="width:${esc(progress.percent || 0)}%"></i></div>
       <div class="small">${esc(progress.successes || 0)}/${esc(progress.targets?.successes || 0)} réussite(s) · ${esc(progress.distinct_requests || 0)}/${esc(progress.targets?.distinct_requests || 0)} demande(s) distincte(s) · fiabilité ${esc(teamPct(progress.reliability || 0))}</div>
+      ${window.UX && window.UX.howtoHtml ? window.UX.howtoHtml(quest.howto, { open: quest.status === "en_cours" }) : ""}
       ${action ? `<div class="team-program-actions">${action}</div>` : ""}
     </div>`;
   }).join("")}</div>`;
@@ -706,14 +820,59 @@ function teamAgentRelationsHtml(agent, data) {
   </section>`;
 }
 
+const TEAM_KIND_LABELS = { lesson: "Précaution (échec observé)", observed: "Méthode observée (réussite)", method: "Méthode" };
+const TEAM_PROFILE = { edit: false };
+
+function teamMethodKind(method) {
+  const id = String(method.method_id || "");
+  return id.startsWith("lesson-") ? "lesson" : id.startsWith("observed-") ? "observed" : "method";
+}
+
+function teamStatusHelpHtml(help) {
+  const entries = Object.entries(help || {});
+  if (!entries.length) return "";
+  return `<details class="team-fold"><summary>Que veut dire « hypothèse », « expérimentée »… ?</summary>${entries.map(([key, item]) => `<p class="small"><b>${esc(item.label)}</b> — ${esc(item.help)}</p>`).join("")}</details>`;
+}
+
+function teamMethodsTableHtml(d) {
+  const help = d.method_status_help || {};
+  const methods = (d.profile?.methods || []).slice().sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+  if (!methods.length) return `<div class="empty">Aucune entrée sur cette fiche.</div>`;
+  const edit = TEAM_PROFILE.edit;
+  const rows = methods.map((method) => {
+    const kind = teamMethodKind(method);
+    const status = String(method.status || "hypothesis");
+    const origin = method.source_ticket_id ? `<a href="#/tickets/${encodeURIComponent(method.source_ticket_id)}">${esc(method.source_ticket_id)}</a>` : `<span class="muted">—</span>`;
+    const withdrawn = method.withdrawn;
+    const action = edit ? `<td>${withdrawn
+      ? `<button type="button" class="ghost small" data-method-withdraw="${esc(method.method_id)}" data-withdrawn="0">Rétablir</button>`
+      : `<button type="button" class="ghost small" data-method-withdraw="${esc(method.method_id)}" data-withdrawn="1">Retirer</button>`}</td>` : "";
+    const state = withdrawn ? `<span class="pill s-failed" title="Retirée le ${esc(when(withdrawn.at))} par ${esc(withdrawn.by)} : plus injectée dans le contexte de l’agent ni créditée. Rétablissable.">retirée</span> ` : "";
+    return `<tr class="${withdrawn ? "team-entry-withdrawn" : ""}">
+      <td class="small">${esc(TEAM_KIND_LABELS[kind])}</td>
+      <td><b>${esc(method.title || method.method_id)}</b><div class="small muted">${esc(String(method.summary || "").slice(0, 280))}</div></td>
+      <td>${state}<span title="${esc((help[status] || {}).help || "")}">${agentStatusPill(status)}</span></td>
+      <td class="small muted">${esc(when(method.created_at))}</td>
+      <td class="small">${origin}</td>
+      <td class="small muted">${(method.evidence || []).length}</td>
+      ${action}
+    </tr>`;
+  }).join("");
+  return `<div class="team-table-wrap"><table class="team-entries-table"><thead><tr><th>Type</th><th>Texte</th><th>Statut</th><th>Date</th><th>Origine (mission)</th><th>Preuves</th>${edit ? "<th>Action</th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function teamProfileHtml(d) {
   const profile = d.profile;
-  const methods = profile ? agentMethodsHtml(profile) : `<div class="empty">Fiche de méthode indisponible.</div>`;
-  const history = (d.history || []).slice().reverse().map((revision) => `<tr><td>v${esc(revision.revision)}</td><td>${agentStatusPill(revision.status)}</td><td>${esc(revision.change?.kind || "")}</td><td>${esc(revision.change?.summary || "")}</td><td class="small muted">${agentDate(revision.updated_at)}</td></tr>`).join("");
+  const help = d.method_status_help || {};
+  const history = (d.history || []).slice().reverse().map((revision) => `<tr><td>v${esc(revision.revision)}</td><td><span title="${esc((help[revision.status] || {}).help || "")}">${agentStatusPill(revision.status)}</span></td><td>${esc(revision.change?.kind || "")}</td><td>${esc(revision.change?.summary || "")}</td><td class="small muted">${agentDate(revision.updated_at)}</td></tr>`).join("");
   const progression = d.progression || {};
-  const prog = progression.from_revision ? `<div class="card team-profile-progress"><h3>Progression depuis la fiche initiale</h3><div class="small">v${esc(progression.from_revision)} → v${esc(progression.to_revision)} · méthodes ${esc(progression.initial_method_count)} → ${esc(progression.current_method_count)} · missions ${esc(progression.initial_missions)} → ${esc(progression.current_missions)} (${esc(progression.successful_missions || 0)} réussie(s)) · manques ${esc(progression.gaps_initial)} → ${esc(progression.gaps_current)}</div>${(progression.added_methods || []).length ? `<ul>${progression.added_methods.map((method) => `<li>${esc(method.title || method.claim_id)} <span class="small muted">(${esc(method.status || "")})</span></li>`).join("")}</ul>` : ""}</div>` : "";
-  return `<section class="card team-profile-methods"><div class="team-card-head"><div><span class="team-kicker">Méthodes et révisions existantes</span><h2>Méthodes fondées sur les preuves</h2></div><span class="team-rule-tag">${(d.profile?.methods || []).length}</span></div>
-      <p class="small muted">Une méthode n’est validée que par des missions réussies, attribuées et indépendantes. Ce sont les preuves déjà tenues par l’Usine ; elles restent distinctes du niveau et de l’XP.</p>
+  const prog = progression.from_revision ? `<div class="card team-profile-progress"><h3>Progression depuis la fiche initiale</h3><div class="small">v${esc(progression.from_revision)} → v${esc(progression.to_revision)} · méthodes ${esc(progression.initial_method_count)} → ${esc(progression.current_method_count)} · missions ${esc(progression.initial_missions)} → ${esc(progression.current_missions)} (${esc(progression.successful_missions || 0)} réussie(s)) · manques ${esc(progression.gaps_initial)} → ${esc(progression.gaps_current)}</div><p class="small muted">Ce sont les entrées ajoutées depuis la première version (tableau ci-dessus), pas des points d’XP.</p></div>` : "";
+  const methods = profile ? teamMethodsTableHtml(d) : `<div class="empty">Fiche de méthode indisponible.</div>`;
+  const editNote = TEAM_PROFILE.edit ? `<p class="small muted">Mode édition : « Retirer » écarte l’entrée (elle n’est plus injectée dans le contexte de l’agent ni créditée) et crée une nouvelle révision « retirée » ; « Rétablir » l’annule. Rien n’est effacé de l’historique.</p>` : "";
+  return `<section class="card team-profile-methods"><div class="team-card-head"><div><span class="team-kicker">Ce qui a été ajouté à la fiche</span><h2>Méthodes, précautions et leçons</h2></div><div class="row"><span class="team-rule-tag">${(d.profile?.methods || []).length}</span><button type="button" class="ghost small" data-profile-edit aria-pressed="${TEAM_PROFILE.edit}">${TEAM_PROFILE.edit ? "Terminer l’édition" : "Éditer"}</button></div></div>
+      <p class="small muted">Une entrée n’est validée que par des missions réussies, attribuées et indépendantes. Une « hypothèse » est une entrée proposée mais pas encore confirmée par une réussite. Stockage : <code>agent_profiles/${esc(profile?.agent_id || "")}/vNNNN.json</code> (une révision par changement).</p>
+      ${teamStatusHelpHtml(help)}
+      ${editNote}
       ${methods}
       ${prog}
     </section>
@@ -721,6 +880,22 @@ function teamProfileHtml(d) {
       <div class="team-table-wrap"><table><thead><tr><th>Révision</th><th>Statut</th><th>Type</th><th>Changement</th><th>Date</th></tr></thead><tbody>${history || '<tr><td colspan="5" class="empty">Aucune révision.</td></tr>'}</tbody></table></div>
     </section>`;
 }
+
+document.addEventListener("click", async (event) => {
+  const toggle = event.target.closest && event.target.closest("[data-profile-edit]");
+  if (toggle) { TEAM_PROFILE.edit = !TEAM_PROFILE.edit; await render(); return; }
+  const button = event.target.closest && event.target.closest("[data-method-withdraw]");
+  if (!button) return;
+  const agentId = TEAM_MIS.agent;
+  if (!agentId) return;
+  button.disabled = true;
+  try {
+    const withdrawn = button.dataset.withdrawn === "1";
+    await api(`/api/agent-profiles/${encodeURIComponent(agentId)}/methods/${encodeURIComponent(button.dataset.methodWithdraw)}/withdraw`, { withdrawn, by: "the owner" });
+    toast(withdrawn ? "Entrée retirée (réversible : bouton Rétablir)." : "Entrée rétablie.");
+    await render();
+  } catch (error) { if (!isStale(error)) { toast(String(error.message || error)); button.disabled = false; } }
+});
 
 function teamImportHtml(agent, data) {
   const result = TEAM.importAgent === agent.agent_id ? TEAM.importResult : null;

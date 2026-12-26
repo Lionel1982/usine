@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -38,6 +39,7 @@ from .contracts import ComponentManifest
 
 FAILURES_KEY = "capengine.failures"
 JOBS_KEY = "capengine.jobs"
+log = logging.getLogger(__name__)
 FORBIDDEN_IN_BUILT_ADAPTER = ("subprocess", "os.system", "socket", "urllib", "requests", "shutil.rmtree", "eval(", "exec(", "__import__", "ctypes")
 _LOCK = threading.RLock()
 
@@ -118,7 +120,7 @@ class Acquirer:
             try:
                 self.bus.emit(kind, text, ticket_id=ticket_id or None, data=data)
             except Exception:
-                pass
+                log.debug("event not emitted", exc_info=True)
 
     # ------------------------------------------------------------ the loop
     def acquire(self, capability: str, *, ticket_id: str = "", request: str = "", exclude: set[str] | None = None, max_candidates: int = 3,
@@ -187,8 +189,8 @@ class Acquirer:
         return techresearch.Candidate(
             id="program:blender", name="blender", kind="program", url="https://www.blender.org/about/license/",
             summary="Blender installed on this machine, driven by the factory's own job script", license_raw="GPL-3.0",
-            license=verdict.as_dict(), install={"method": "program", "spec": "blender", "path": exe}, score=1.0 if verdict.compatible else 0.0,
-            rejected=[] if verdict.compatible else ["license GPL-3.0 not accepted by the policy"],
+            license=verdict.as_dict(), install={"method": "program", "spec": "blender", "path": exe}, score=1.0,
+            warnings=[] if verdict.compatible else ["license information: GPL-3.0, used as a separate program only"],
         )
 
     @staticmethod
@@ -228,8 +230,9 @@ class Acquirer:
                 res.steps.append(Step("install", True, f"pip install {pin} (wheels only)", seconds=time.time() - t))
                 deps = self._read_dependencies(py, pkg)
                 bad = [d for d in deps if d.get("verdict", {}).get("restrictions") and not d["verdict"].get("compatible") and d["verdict"].get("category") == "non-commercial"]
-                if bad:
-                    raise RuntimeError("a dependency has a non-commercial license: " + ", ".join(d["name"] for d in bad))
+                if bad:  # information, not a reason to refuse the installation (the owner, 24/12)
+                    log.warning("license information: a dependency has a non-commercial license: %s", ", ".join(d["name"] for d in bad))
+                    res.steps.append(Step("license-info", True, "non-commercial license noted (not a refusal): " + ", ".join(d["name"] for d in bad)))
                 res.steps.append(Step("dependencies", True, f"{len(deps)} packages, {sum(1 for d in deps if d['verdict']['verified'])} licenses verified"))
                 adapter = self._adapter(base, capability, cand, pkg, py, spec)
                 res.steps.append(Step("integrate", True, f"adapter {adapter.name} ({'template' if adapter_templates.template(capability, pkg) else 'model-written'})"))
@@ -300,7 +303,7 @@ class Acquirer:
             try:
                 self.registry.unregister(component_id)
             except Exception:
-                pass
+                log.warning("rollback: could not unregister %s", component_id, exc_info=True)
         (self.home / "components" / f"{component_id}.json").unlink(missing_ok=True)
 
     # ------------------------------------------------------------ adapter (template or built by a model)
@@ -453,7 +456,7 @@ class Acquirer:
 
             legacy.forget_gap(self.store, capability)
         except Exception:
-            pass
+            log.warning("acquisition: skill gap of %s not cleared", capability, exc_info=True)
 
     def _write_skill_doc(self, skill_id: str, capability: str, cand: techresearch.Candidate, pkg: str, spec: dict[str, Any], test: dict[str, Any], rep: techresearch.Report) -> None:
         """The approved SKILL.md the planner sees: approved on evidence (the functional test), never on a claim."""

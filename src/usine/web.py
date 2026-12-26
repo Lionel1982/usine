@@ -27,11 +27,13 @@ from . import (
     attach,
     backlog_map,
     code_board,
+    degraded,
     drain,
     equipe,
     flows,
     followup,
     git_board,
+    grading,
     hot,
     journal_view,
     memory,
@@ -364,6 +366,16 @@ def _viewer_seen() -> None:
 PROCESS_STARTED_AT = time.time()
 
 
+def _grouped(store: Any, model: Any, ids: list[str], column: str, **where: Any) -> dict[str, list[Any]]:
+    """The `model` objects whose `column` is in `ids`, grouped by value, in `store.find` order
+    (same result as `store.find(model, column=id)` for each id, in a few queries)."""
+    out: dict[str, list[Any]] = {}
+    for i in range(0, len(ids), 400):
+        for o in store.find(model, **{column: ids[i : i + 400]}, **where):
+            out.setdefault(getattr(o, column), []).append(o)
+    return out
+
+
 class Api:
     def __init__(self, u: Usine):
         self.u = u
@@ -375,6 +387,38 @@ class Api:
         self._galaxy_refreshing = False
 
     # ------------------------------------------------------------------ reads
+
+    def _event_with_agent(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Complète rétroactivement les événements de run avec l'identité de l'agent de leur tâche."""
+        if not str(event.get("type") or "").startswith("run."):
+            return event
+        data = event.get("data")
+        if not isinstance(data, dict):
+            return event
+        if data.get("agent_id") and data.get("agent_name") and data.get("agent_role"):
+            return event
+        task_id = str(event.get("task_id") or "").strip()
+        if not task_id:
+            return event
+        task = self.u.store.get(Task, task_id)
+        if task is None:
+            return event
+        try:
+            from . import agent_roster
+
+            identity = agent_roster.task_agent_identity(self.u.settings.home, task, create=False)
+        except Exception:
+            identity = {}
+        if not identity:
+            return event
+        merged = dict(data)
+        for key, value in identity.items():
+            if value and not merged.get(key):
+                merged[key] = value
+        return event | {"data": merged}
+
+    def _events_with_agent(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [self._event_with_agent(event) for event in events]
 
     def overview(self, vue: str = "") -> dict[str, Any]:
         """Vue d'ensemble. `vue` limite le calcul à ce qu'affiche l'onglet actif de l'écran :
@@ -425,15 +469,25 @@ class Api:
         special = self._special_requests(tickets) if direct else []
         gpu = (overview_board.gpu() | {"media": _annotate_media(_media_busy(), s)}) if direct else None
         if whole or direct:
-            out["running"] = [
-                {
-                    "task": _dump(t),
+            from . import agent_roster
+
+            running_rows = []
+            for t in tasks_running:
+                task_dump = _dump(t)
+                identity: dict[str, Any] = {}
+                try:
+                    identity = agent_roster.task_agent_identity(self.u.settings.home, t, create=False)
+                    task_dump.update(identity)
+                except Exception:
+                    pass
+                running_rows.append({
+                    "task": task_dump,
                     "ticket_title": titles.get(t.ticket_id, ""),
                     "run": _dump(runs.get(t.id)),
                     "media": _media_progress(self.u.settings.home, t),
-                }
-                for t in tasks_running
-            ]
+                    **identity,
+                })
+            out["running"] = running_rows
             out["resources"] = self.u.resources.snapshot()
             out["preempt"] = getattr(getattr(self.u, "orchestrator", None), "last_preempt", None)
             out["card_job"] = card_info()
@@ -496,6 +550,68 @@ class Api:
             self.u.settings.home, self.u.store, self.u.registry,
             domain_id=str(b.get("domain_id") or ""), action=str(b.get("action") or ""),
         )
+
+    def parcours_skills_search(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/competences/rechercher: rechercher, sans rien installer, comment ajouter les capacités manquantes d’une piste."""
+        b = body or {}
+        state = self.parcours_state()
+        domain_id = str(b.get("domain_id") or (state.get("chosen_domain") or {}).get("id") or "")
+        domain = next((d for d in (state.get("domains") or []) if d.get("id") == domain_id), None)
+        if domain is None:
+            raise ValueError("piste inconnue")
+        out = parcours.search_domain_skills(self.u.settings.home, domain)
+        out["jobs"] = self.parcours_skills_status().get("jobs", {})
+        return out
+
+    def parcours_skills_add(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/competences/ajouter: demander l’installation isolée + le test fonctionnel d’une capacité manquante de la piste choisie."""
+        cap = str((body or {}).get("capability") or "")
+        state = self.parcours_state()
+        chosen = state.get("chosen_domain") or {}
+        domain = next((d for d in (state.get("domains") or []) if d.get("id") == chosen.get("id")), None)
+        if domain is None:
+            raise ValueError("Choisissez d’abord une piste.")
+        route = next((r for r in (domain.get("routes") or []) if r.get("capability") == cap), None)
+        if route is None:
+            raise ValueError("Cette compétence n’appartient pas à la piste choisie.")
+        if route.get("state") == "disponible":
+            return {"requested": False, "already_ready": True, "capability": cap}
+        if route.get("state") != "a_decouvrir":
+            raise ValueError("Un fournisseur est déjà déclaré pour cette compétence : connectez-le depuis Compétences.")
+        from . import capability_engine
+
+        orch = self.u.orchestrator
+        accepted = capability_engine.enqueue(
+            orch, cap, request=f"Parcours — {domain.get('title') or domain.get('id')}",
+            reasons=["ajout demandé depuis la piste choisie"],
+        )
+        try:
+            capability_engine.tick(orch)  # démarre le travailleur sans attendre que la carte GPU soit libre
+        except Exception:
+            logging.getLogger("usine.web").warning("capability tick after Parcours add failed", exc_info=True)
+        job = dict((self.u.store.meta_get(capability_engine.JOBS_KEY, {}) or {}).get(cap) or {})
+        return {"requested": bool(accepted), "capability": cap, "job": job}
+
+    def parcours_skills_status(self) -> dict[str, Any]:
+        """GET /api/parcours/competences/etat: état des ajouts demandés pour les routes de la piste choisie."""
+        from . import capability_engine
+
+        state = self.parcours_state()
+        routes = (state.get("chosen_domain") or {}).get("routes") or []
+        jobs = self.u.store.meta_get(capability_engine.JOBS_KEY, {}) or {}
+        out: dict[str, Any] = {}
+        for route in routes:
+            cap = str(route.get("capability") or "")
+            job = jobs.get(cap)
+            if not job:
+                continue
+            result = job.get("result") or {}
+            out[cap] = {
+                "state": job.get("state"), "created_at": job.get("created_at"), "started_at": job.get("started_at"),
+                "finished_at": job.get("finished_at"),
+                "result": {k: result.get(k) for k in ("ok", "package", "skill", "component", "error") if k in result},
+            }
+        return {"jobs": out}
 
     def parcours_quest_create(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST /api/parcours/quetes: créer une mission secondaire validée par de nouvelles preuves."""
@@ -566,6 +682,12 @@ class Api:
         media_holder = _annotate_media(_media_busy(), s)
         external_holder = str(media_holder.get("titre") or media_holder.get("ticket_id") or "") if media_holder and media_holder.get("externe") else ""
         abandoned = s.meta_get(followup.ABANDONED, {}) or {}
+        # one query for all the steps (and one for the running runs) instead of one per request
+        shown = [t.id for t in tickets if t.id not in abandoned and not t.parent_id
+                 and not (t.status in (TicketStatus.DONE, TicketStatus.CANCELLED) and t.updated_at.timestamp() < horizon)]
+        tasks_of = _grouped(s, Task, shown, "ticket_id")
+        runs_of = _grouped(s, Run, shown, "ticket_id", status=RunStatus.RUNNING)
+        atelier_subjects = atelier.load(self.u.settings.home)["subjects"]  # the file is read once, not once per request
         for t in tickets:
             if t.id in abandoned:
                 continue  # an abandoned version is history, not a request the factory still works on
@@ -575,7 +697,7 @@ class Api:
                 continue
             if t.parent_id:
                 continue  # a sub-ticket is shown inside its root
-            tasks = s.find(Task, ticket_id=t.id)
+            tasks = list(tasks_of.get(t.id, []))
             gone = _superseded(tasks)
             depth = waves(tasks)
             tasks.sort(key=lambda x: (depth.get(x.id, 0), x.created_at))
@@ -583,7 +705,7 @@ class Api:
             plan = plans[-1] if plans else None  # a request planned again (the first plan failed) follows its last plan
             o = next((x.outputs for x in reversed(plans) if x.outputs.get("line") or x.outputs.get("recipe")), {})
             running = [x for x in tasks if x.status == TaskStatus.RUNNING]
-            runs = {r.task_id: r for r in s.find(Run, ticket_id=t.id, status=RunStatus.RUNNING)}
+            runs = {r.task_id: r for r in runs_of.get(t.id, [])}
             cur = running[0] if running else None
             r = reqs.get(t.request_id or "")
             seen.add(t.request_id or "")
@@ -596,7 +718,7 @@ class Api:
                 {
                     "ticket_id": t.id,
                     "title": t.title,
-                    "atelier": atelier.subject(self.u.settings.home, t.id),
+                    "atelier": atelier_subjects.get(t.id, {}),
                     "cause": _plain_cause(why_failed),
                     "cause_detail": why_failed[:600],
                     "request": (r.text if r else t.goal)[:300],
@@ -655,7 +777,8 @@ class Api:
         s = self.u.store
         active = {t.id: t for t in tickets if t.status == TicketStatus.ACTIVE}
         steps = s.find(Task, status=[TaskStatus.READY, TaskStatus.PENDING], ticket_id=list(active)) if active else []
-        depth = {k: v for t in active for k, v in waves(s.find(Task, ticket_id=t)).items()}
+        by_ticket = _grouped(s, Task, list(active), "ticket_id")
+        depth = {k: v for t in active for k, v in waves(by_ticket.get(t, [])).items()}
         steps.sort(key=lambda x: (x.status != TaskStatus.READY, active[x.ticket_id].priority, x.ticket_id, depth.get(x.id, 0), x.id))
         platform = [{"kind": "special", "id": x.ticket_id, "title": x.title, "of": active[x.ticket_id].title,
                      "priority": active[x.ticket_id].priority, "ready": x.status == TaskStatus.READY} for x in steps]
@@ -734,23 +857,26 @@ class Api:
             g["items"].sort(key=lambda x: x["when"], reverse=True)
         return sorted(out.values(), key=lambda g: g["items"][0]["when"], reverse=True)
 
-    def _progress(self, ticket_id: str) -> dict[str, Any]:
-        tasks = self.u.store.find(Task, ticket_id=ticket_id)
+    def _progress(self, ticket_id: str, tasks: list[Task] | None = None, ticket: Ticket | None = None) -> dict[str, Any]:
+        """`tasks` and `ticket`: what the caller already read for this ticket (lists read them in one query for all tickets)."""
+        if tasks is None:
+            tasks = self.u.store.find(Task, ticket_id=ticket_id)
         gone = _superseded(tasks)
         done = sum(t.status == TaskStatus.SUCCEEDED and t.id not in gone for t in tasks)
-        return {"tasks_total": len(tasks) - len(gone), "tasks_done": done} | self._outcome(ticket_id)
+        return {"tasks_total": len(tasks) - len(gone), "tasks_done": done} | self._outcome(ticket_id, ticket)
 
-    def _outcome(self, ticket_id: str) -> dict[str, Any]:
+    def _outcome(self, ticket_id: str, ticket: Ticket | None = None) -> dict[str, Any]:
         """Execution finished is not success: one explicit outcome per ticket (see outcome.py)."""
         try:
-            t = self.u.store.get(Ticket, ticket_id)
+            t = ticket if ticket is not None else self.u.store.get(Ticket, ticket_id)
             if t is not None and t.status not in (TicketStatus.DONE, TicketStatus.FAILED):  # nothing to judge yet: stay cheap on lists
                 code = outcome.CANCELLED if t.status == TicketStatus.CANCELLED else outcome.IN_PROGRESS
                 return {"outcome": code, "outcome_label": outcome.LABELS_FR[code], "outcome_reason": "", "success": False}
             o = outcome.for_ticket(self.u.store, ticket_id)
         except Exception:
             return {}
-        return {"outcome": o["outcome"], "outcome_label": o["label"], "outcome_reason": o["reason"], "success": o["success"]}
+        return {"outcome": o["outcome"], "outcome_label": o["label"], "outcome_reason": o["reason"], "success": o["success"],
+                **({"with_reserve": True} if o.get("with_reserve") else {})}
 
     @staticmethod
     def _ticket_brief(t: Ticket) -> dict[str, Any]:
@@ -771,9 +897,11 @@ class Api:
         return out
 
     def tickets(self, resume: bool = False) -> list[Any]:
+        found = self.u.store.find(Ticket, order="id DESC")
+        tasks_of = _grouped(self.u.store, Task, [t.id for t in found], "ticket_id")
         return [
-            (self._ticket_brief(t) if resume else _dump(t)) | self._progress(t.id)
-            for t in self.u.store.find(Ticket, order="id DESC")
+            (self._ticket_brief(t) if resume else _dump(t)) | self._progress(t.id, tasks_of.get(t.id, []), t)
+            for t in found
         ]
 
     def hidden_view(self) -> dict[str, Any]:
@@ -842,6 +970,7 @@ class Api:
             by_parent.setdefault(t.parent_id, []).append(t)
         known = {t.id for t in everything}
         roots = [t for t in everything if t.parent_id is None or t.parent_id not in known]
+        tasks_of = _grouped(s, Task, [t.id for t in everything], "ticket_id")
 
         def cause(t: Ticket) -> str:
             if t.status in (TicketStatus.DONE, TicketStatus.ACTIVE, TicketStatus.DRAFT):
@@ -861,7 +990,7 @@ class Api:
             done = sum(k.status == TicketStatus.DONE for k in kids)
             return (
                 (self._ticket_brief(t) if resume else _dump(t))
-                | self._progress(t.id)
+                | self._progress(t.id, tasks_of.get(t.id, []), t)
                 | {
                     "children": [node(k) for k in kids],
                     "children_total": len(kids),
@@ -910,6 +1039,7 @@ class Api:
                 waiting[e.task_id] = (e.data or {}).get("reason", e.summary)
             elif e.task_id and e.type in ("run.started", "task.status"):
                 waiting.pop(e.task_id, None)
+        task_agents = equipe.ticket_task_agents(self.u.settings.home, s, tid)
         return {
             "ticket": _dump(t),
             "request": (_dump(req) | {"incoming_files": self._incoming_files(req)}) if req is not None else None,
@@ -928,13 +1058,16 @@ class Api:
             "projects": [{"id": p.id, "name": p.name} for p in s.find(Project)],
             "artifacts": _dump(s.find(Artifact, ticket_id=tid)),
             "decisions": _dump(s.find(Decision, ticket_id=tid)),
-            "events": _dump(events),
+            "events": self._events_with_agent(_dump(events)),
             "waiting": waiting,
             "web": _web_trace(self.u.settings.home, tid),
             "goals": meta.summary(s, tid) if meta else None,
             "outcome": self._outcome(tid),
             "retry": dict(zip(("useful", "why"), self.u.engine.retry_is_useful(tid, by="web"), strict=False)),
             "deferred": (getattr(self.u.orchestrator, "_deferred", {}) or {}).get(tid, ""),
+            "task_agents": task_agents["task_agents"],
+            "participants": task_agents["participants"],
+            "bonus_by_agent": task_agents["bonus_by_agent"],
         }
 
     def goals(self, tid: str) -> dict[str, Any] | None:
@@ -1035,7 +1168,11 @@ class Api:
         """GET /api/agent-profiles: current version of every evidence-based agent profile."""
         from . import agent_profiles as AP
 
-        return {"profiles": AP.list_profiles(self.u.settings.home)}
+        rows = []
+        for profile in AP.list_profiles(self.u.settings.home):
+            identity = AP.agent_identity(profile, home=self.u.settings.home)
+            rows.append(profile | {"agent_name": identity["name"], "agent_role": identity["role"]})
+        return {"profiles": rows}
 
     def agent_profile_create(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST /api/agent-profiles: create a revision-1 profession sheet from the dashboard."""
@@ -1061,14 +1198,29 @@ class Api:
         )
         return {"profile": profile}
 
+    def agent_profile_method_withdraw(self, agent_id: str, method_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/agent-profiles/<id>/methods/<method>/withdraw|restore: retirer ou rétablir une entrée (réversible)."""
+        from . import agent_profiles as AP
+
+        b = body or {}
+        profile = AP.set_method_withdrawn(
+            self.u.settings.home, agent_id, method_id, bool(b.get("withdrawn", True)),
+            by=str(b.get("by") or "the owner"), reason=str(b.get("reason") or ""),
+        )
+        equipe.invalidate_cache()
+        return {"profile": profile}
+
     def agent_profile(self, agent_id: str) -> dict[str, Any]:
         """GET /api/agent-profiles/<id>: current profile plus its immutable revision history."""
         from . import agent_profiles as AP
         from . import skill_docs
 
-        return {"profile": AP.load_profile(self.u.settings.home, agent_id),
+        profile = AP.load_profile(self.u.settings.home, agent_id)
+        return {"profile": profile,
+                "identity": AP.agent_identity(profile, home=self.u.settings.home),
                 "history": AP.history(self.u.settings.home, agent_id),
                 "progression": AP.progression(self.u.settings.home, agent_id),
+                "method_status_help": {k: {"label": equipe.METHOD_STATUS_LABELS.get(k, k), "help": v} for k, v in equipe.METHOD_STATUS_HELP.items()},
                 "skill_gaps": skill_docs.agent_gaps(self.u.settings.home, agent_id)}
 
     # ------------------------------------------------------------------ quartier général de l'équipe
@@ -1138,30 +1290,42 @@ class Api:
     def equipe_quest_create(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST /api/equipe/quetes: ouvrir une mission sur une compétence réelle de l'agent."""
         b = body or {}
-        return equipe.create_quest(
-            self.u.settings.home, self.u.store, str(b.get("agent_id") or ""), str(b.get("capability") or ""),
-            title=str(b.get("title") or ""), targets=b,
-            capability_providers=self._equipe_providers(),
-            capability_dependencies=self._equipe_dependencies(),
-            by=str(b.get("by") or "dashboard"),
-        )
+        equipe.invalidate_cache()
+        try:
+            return equipe.create_quest(
+                self.u.settings.home, self.u.store, str(b.get("agent_id") or ""), str(b.get("capability") or ""),
+                title=str(b.get("title") or ""), targets=b,
+                capability_providers=self._equipe_providers(),
+                capability_dependencies=self._equipe_dependencies(),
+                by=str(b.get("by") or "dashboard"),
+            )
+        finally:
+            equipe.invalidate_cache()
 
     def equipe_quest_action(self, quest_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST /api/equipe/quetes/<id>: abandonner ou rouvrir une mission."""
-        return equipe.quest_action(
-            self.u.settings.home, self.u.store, quest_id, str((body or {}).get("action") or ""),
-            capability_providers=self._equipe_providers(),
-            capability_dependencies=self._equipe_dependencies(),
-        )
+        equipe.invalidate_cache()
+        try:
+            return equipe.quest_action(
+                self.u.settings.home, self.u.store, quest_id, str((body or {}).get("action") or ""),
+                capability_providers=self._equipe_providers(),
+                capability_dependencies=self._equipe_dependencies(),
+            )
+        finally:
+            equipe.invalidate_cache()
 
     def equipe_quest_import(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST /api/equipe/quetes/import: réintégrer des missions structurées proposées par une IA externe."""
         b = body or {}
-        return equipe.import_quests(
-            self.u.settings.home, self.u.store, str(b.get("agent_id") or ""), b.get("payload") or b.get("quests") or [],
-            capability_providers=self._equipe_providers(),
-            capability_dependencies=self._equipe_dependencies(),
-        )
+        equipe.invalidate_cache()
+        try:
+            return equipe.import_quests(
+                self.u.settings.home, self.u.store, str(b.get("agent_id") or ""), b.get("payload") or b.get("quests") or [],
+                capability_providers=self._equipe_providers(),
+                capability_dependencies=self._equipe_dependencies(),
+            )
+        finally:
+            equipe.invalidate_cache()
 
     def ticket_why(self, tid: str) -> dict[str, Any]:
         """GET /api/tickets/<id>/why: why this pattern, agent, tool and order."""
@@ -1808,7 +1972,7 @@ class Api:
     def messages(self, after: int = 0) -> list[Any]:
         types = ("message.", "decision.", "request.created", "ticket.created", "ticket.status", "run.failed")
         evs = [e for e in self.u.store.events(after=after, limit=5000) if e.type.startswith(types)]
-        return _dump(evs[-300:])
+        return self._events_with_agent(_dump(evs[-300:]))
 
     def decisions(self) -> list[dict[str, Any]]:
         """GET /api/decisions : uniquement les questions ouvertes, pour l'espace Communication.
@@ -1830,7 +1994,7 @@ class Api:
             "restart_pending": restart_pending.check(self.u.settings.home, running),
             **({"acquisitions": told} if (told := capability_notices.unseen(s)[-3:]) else {}),  # only when there is something to tell
             "started_at": PROCESS_STARTED_AT,
-            "version": version.current() | {"hot": hot.brief(self.u.settings.home)},
+            "version": version.current() | {"hot": hot.brief(self.u.settings.home), "degraded": degraded.snapshot()},
             "pause_globale": self.pause_global_state(),
             "resources": self.u.resources.snapshot(),
             "decisions": len(s.find(Decision, status=DecisionStatus.OPEN)),
@@ -1912,6 +2076,17 @@ class Api:
         media = [it for it in items if it["category"] == "media"]
         deliveries = [it for it in items if it["category"] == "deliverable"]
         limit = max(1, min(120, int(limit or 48)))
+        # Pastille de note (26/12) : note globale du juge par ticket + oeil « masquée » (même liste que l'onglet Demandes).
+        hidden = set(s.meta_get("hidden_productions", []) or [])
+        grades: dict[str, Any] = {}
+        for it in [*deliveries[:12], *media[:limit]]:
+            tid = it["ticket_id"]
+            if tid not in grades:
+                grades[tid] = grading.ticket_grade(s, tid) or {}
+            g = grades[tid]
+            it["score"], it["tier"] = g.get("score"), g.get("tier", "")
+            it["score_estimated"] = bool(g.get("estimated"))
+            it["hidden"] = tid in hidden
         return {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "project": want,
@@ -2237,7 +2412,7 @@ class Api:
         app = str(repo.get("app") or WRITER_DEFAULTS["app"])
         home = self.u.settings.home
         try:
-            rows = backlog_map.load_document(repo.get("backlog") or WRITER_DEFAULTS["backlog"])["items"]
+            rows = backlog_map.load_document_shared(repo.get("backlog") or WRITER_DEFAULTS["backlog"])["items"]
         except (OSError, ValueError):
             rows = []
         tickets = list(overview_board._tickets(home / "repos" / project).values())
@@ -2249,7 +2424,7 @@ class Api:
         """the factory improving itself: its own backlog items and the repairs of red tests"""
         out = []
         try:
-            rows = backlog_map.load_document(WRITER_DEFAULTS["backlog"])["items"]
+            rows = backlog_map.load_document_shared(WRITER_DEFAULTS["backlog"])["items"]
         except (OSError, ValueError):
             rows = []
         for r in flows.open_items(rows, "usine-platform", [], []):
@@ -2444,6 +2619,13 @@ class Api:
             return atelier.ask(home, tid, a, t.title)
         if a == "verdict":  # written by the workshop
             return atelier.update(home, tid, analyse="verdict", verdict=str(body.get("text", ""))[:1500])
+        if a == "accepter":  # the owner's own verdict: success with reserve (owner_acceptance.py)
+            from . import owner_acceptance
+
+            rec = owner_acceptance.accept(self.u.engine, self.u.artifacts, tid, by=str(body.get("by") or "the owner"), note=str(body.get("note") or ""))
+            atelier.update(home, tid, backlog=None, correction=None, analyse=None, verdict=None)
+            return {"accepted": True, "reserves": rec["reserves"], "files": rec["files"],
+                    "note": f"Accept\u00e9 avec r\u00e9serve ({len(rec['files'])} fichier(s)) : le paquet est refait sur ces fichiers ; il compte comme r\u00e9ussi, avec ses r\u00e9serves."}
         if a == "backlog":
             return atelier.update(home, tid, backlog=True) | {
                 "note": "Mis de c\u00f4t\u00e9 : il n'est plus dans les pannes mais il reste en \u00e9chec. Il ne repart que par \u00ab Reprendre maintenant \u00bb."}
@@ -2830,6 +3012,9 @@ ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("GET", re.compile(r"^/api/parcours$"), "parcours_state"),
     ("POST", re.compile(r"^/api/parcours/analyser$"), "parcours_scan"),
     ("POST", re.compile(r"^/api/parcours/choisir$"), "parcours_choose"),
+    ("POST", re.compile(r"^/api/parcours/competences/rechercher$"), "parcours_skills_search"),
+    ("POST", re.compile(r"^/api/parcours/competences/ajouter$"), "parcours_skills_add"),
+    ("GET", re.compile(r"^/api/parcours/competences/etat$"), "parcours_skills_status"),
     ("POST", re.compile(r"^/api/parcours/quetes$"), "parcours_quest_create"),
     ("POST", re.compile(r"^/api/parcours/quetes/(?P<quest_id>qst_[a-f0-9]+)$"), "parcours_quest_action"),
     ("POST", re.compile(r"^/api/parcours/suggestions/(?P<suggestion_id>sug_[a-z0-9_]+)$"), "parcours_quest_suggestion"),
@@ -2870,6 +3055,7 @@ ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("POST", re.compile(r"^/api/agent-profiles$"), "agent_profile_create"),
     ("GET", re.compile(r"^/api/agent-profiles/(?P<agent_id>[a-z0-9_-]+)$"), "agent_profile"),
     ("POST", re.compile(r"^/api/agent-profiles/(?P<agent_id>[a-z0-9_-]+)/specialize$"), "agent_profile_specialize"),
+    ("POST", re.compile(r"^/api/agent-profiles/(?P<agent_id>[a-z0-9_-]+)/methods/(?P<method_id>[a-z0-9_-]+)/withdraw$"), "agent_profile_method_withdraw"),
     ("GET", re.compile(r"^/api/equipe$"), "equipe_overview"),
     ("GET", re.compile(r"^/api/equipe/agents/(?P<agent_id>[a-z0-9_-]+)$"), "equipe_agent"),
     ("GET", re.compile(r"^/api/equipe/relations/(?P<a>[a-z0-9_-]+)/(?P<b>[a-z0-9_-]+)$"), "equipe_relation"),
@@ -3163,6 +3349,7 @@ def serve(settings: Settings, host: str | None = None, port: int | None = None, 
         from . import exploration3d
 
         threading.Thread(target=exploration3d.forever, args=(u, stop), daemon=True, name="exploration-3d").start()
+    equipe.HTTP_CACHE_SECONDS = 20.0  # équipe : valeur récente servie tout de suite, recalcul en arrière-plan
     httpd = ThreadingHTTPServer((host, port), make_handler(api))
     httpd.daemon_threads = True
     print(f"Usine dashboard: http://{host}:{port}")

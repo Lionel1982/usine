@@ -110,12 +110,35 @@ def observed_performance(store: Any) -> list[dict[str, Any]]:
     return out
 
 
-def record(store: Any, ticket_id: str, pattern: str, why: str = "") -> dict[str, Any]:
+def record(
+    store: Any,
+    ticket_id: str,
+    pattern: str,
+    why: str = "",
+    scores: dict[str, Any] | None = None,
+    team: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Persist the explicit pattern choice on the ticket and emit a traceable event."""
     if pattern not in PATTERNS:
         raise KeyError(pattern)
-    store.meta_set(f"pattern.ticket.{ticket_id}", {"pattern": pattern, "why": why})
-    EventBus(store).emit("pattern.selected", f"pattern {pattern}: {PATTERNS[pattern]['title']}" + (f" ({why})" if why else ""), ticket_id=ticket_id, data={"pattern": pattern, "why": why, "graph": graph_summary(pattern)})
+    record_row: dict[str, Any] = {"pattern": pattern, "why": why}
+    if scores is not None:
+        record_row["scores"] = scores
+    if team is not None:
+        record_row["team"] = team
+    store.meta_set(f"pattern.ticket.{ticket_id}", record_row)
+    EventBus(store).emit(
+        "pattern.selected",
+        f"pattern {pattern}: {PATTERNS[pattern]['title']}" + (f" ({why})" if why else ""),
+        ticket_id=ticket_id,
+        data={
+            "pattern": pattern,
+            "why": why,
+            "graph": graph_summary(pattern),
+            "scores": scores if scores is not None else {},
+            "team": team if team is not None else [],
+        },
+    )
     return {"pattern": pattern, "title": PATTERNS[pattern]["title"], "why": why}
 
 

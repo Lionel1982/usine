@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import git_board as GB
+from . import readcache
 from .host import run_command
 from .quality import checks as FB
 from .quality import permissions as PE
@@ -123,13 +124,17 @@ def done_by(t: dict) -> str:
 def tickets(home: Path) -> list[dict]:
     out, full = [], []
     for f in (home / "tickets").glob("*.json"):
-        t = _load(f)
-        if t is None:
+        try:
+            st = f.stat()
+            t = readcache.load_json(f, signature=(st.st_size, st.st_mtime_ns))  # shared object: read only
+        except Exception:
+            continue
+        if not isinstance(t, dict) or not t.get("id"):
             continue
         full.append(t)
         out.append(
             {k: t.get(k) for k in SUMMARY}
-            | {"fait_par": done_by(t), "modifie": f.stat().st_mtime,
+            | {"fait_par": done_by(t), "modifie": st.st_mtime,
                "origine_test": bool(t.get("reparation_de") or t.get("origine") == "reparation")}
         )
     # 14/12: the queue in the order the loop takes it (repo/ordre.py), with the owner's own order and what each one waits for

@@ -23,7 +23,7 @@
   ];
   const TOOL_OF = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
   const GAL = [["", "Tout"], ["image", "Images"], ["video", "Vidéos"], ["audio", "Audio"], ["glb", "3D"], ["livraison", "Livraisons"]];
-  const galState = { type: "", project: "" };
+  const galState = { type: "", project: "", tier: "", view: "visible", group: false };
 
   const enginesOf = (cmp, caps) => ((cmp && cmp.components) || []).filter((c) => (c.capabilities || []).some((x) => caps.includes(x.name)));
   const engineOk = (c) => c.enabled !== false && c.available !== false;
@@ -74,16 +74,40 @@
     const d = await D.products(120, galState.project);
     const media = (d && d.media) || [], del = (d && d.deliverables) || [];
     const all = [...del, ...media].sort((x, y) => new Date(y.created_at || 0) - new Date(x.created_at || 0));
-    const shown = galState.type ? all.filter((m) => m.type === galState.type) : all;
+    const byType = galState.type ? all.filter((m) => m.type === galState.type) : all;
+    // visibilité : par défaut on ne voit que les productions visibles (l'oeil), avec « Masquées » et « Toutes » en filtre
+    const nHidden = byType.filter((m) => UX.isHidden(m)).length;
+    const byView = galState.view === "all" ? byType : galState.view === "hidden" ? byType.filter((m) => UX.isHidden(m)) : byType.filter((m) => !UX.isHidden(m));
+    const tierCount = (t) => byView.filter((m) => (t === "none" ? !UX.tierOf(m) : UX.tierOf(m) === t)).length;
+    const shown = galState.tier ? byView.filter((m) => (galState.tier === "none" ? !UX.tierOf(m) : UX.tierOf(m) === galState.tier)) : byView;
     const count = (ty) => (ty ? all.filter((m) => m.type === ty).length : all.length);
     const projects = (d && d.projects) || [];
-    UX.fill(host, "filters", `<div class="ux-actions" style="margin-bottom:14px;justify-content:space-between"><div class="ux-chips">${GAL.map(([k, l]) => `<button type="button" class="ux-chip${galState.type === k ? " on" : ""}" data-gal="${k}">${l} · ${count(k)}</button>`).join("")}</div>
-      <select id="gal-project" aria-label="Projet"><option value="">Tous les projets</option>${projects.map((p) => `<option value="${esc(p.id)}"${galState.project === p.id ? " selected" : ""}>${esc(p.name)} (${p.count})</option>`).join("")}</select></div>`);
-    UX.fill(host, "grid", shown.length ? `<div class="ux-gallery">${shown.map(UX.media).join("")}</div><div class="small off" style="margin-top:10px">${shown.length} élément${shown.length > 1 ? "s" : ""} — le dernier fichier de chaque nom, par mission. Un clic ouvre la mission avec toutes ses versions et ses preuves.</div>` : UX.empty("Aucune production pour ce filtre."));
+    const TIER_CHIPS = [["", `Tous paliers · ${byView.length}`], ...UX.TIERS.map((t) => [t, `${t} · ${tierCount(t)}`]), ["none", `Sans note · ${tierCount("none")}`]];
+    const VIEWS = [["visible", "Visibles"], ["hidden", `Masquées · ${nHidden}`], ["all", "Toutes"]];
+    UX.fill(host, "filters", `<div class="ux-actions" style="margin-bottom:10px;justify-content:space-between"><div class="ux-chips">${GAL.map(([k, l]) => `<button type="button" class="ux-chip${galState.type === k ? " on" : ""}" data-gal="${k}">${l} · ${count(k)}</button>`).join("")}</div>
+      <select id="gal-project" aria-label="Projet"><option value="">Tous les projets</option>${projects.map((p) => `<option value="${esc(p.id)}"${galState.project === p.id ? " selected" : ""}>${esc(p.name)} (${p.count})</option>`).join("")}</select></div>
+      <div class="ux-actions" style="margin-bottom:14px;justify-content:space-between"><div class="ux-chips" aria-label="Palier">${TIER_CHIPS.map(([k, l]) => `<button type="button" class="ux-chip tier-chip${galState.tier === k ? " on" : ""}${UX.TIERS.includes(k) ? ` t${k}` : ""}" data-tier="${k}">${l}</button>`).join("")}<label class="small off" style="display:flex;gap:6px;align-items:center;margin-left:10px"><input type="checkbox" id="gal-group"${galState.group ? " checked" : ""}> Grouper par palier</label></div>
+      <div class="ux-chips" aria-label="Visibilité">${VIEWS.map(([k, l]) => `<button type="button" class="ux-chip${galState.view === k ? " on" : ""}" data-view="${k}">${l}</button>`).join("")}</div></div>`);
+    const grid = (list) => `<div class="ux-gallery">${list.map(UX.media).join("")}</div>`;
+    let body;
+    if (!shown.length) body = UX.empty(galState.view === "visible" && nHidden ? `Aucune production visible pour ce filtre (${nHidden} masquée${nHidden > 1 ? "s" : ""}).` : "Aucune production pour ce filtre.");
+    else if (galState.group && !galState.tier) {
+      const groups = [...UX.TIERS, "none"].map((t) => [t, shown.filter((m) => (t === "none" ? !UX.tierOf(m) : UX.tierOf(m) === t))]).filter(([, l]) => l.length);
+      body = groups.map(([t, l]) => `<h3 class="ux-tier-h"><span class="ux-tier ${t === "none" ? "none" : `t${t}`}">${t === "none" ? "–" : `<b>${t}</b>`}</span>${t === "none" ? "Sans note" : `Palier ${t}`} · ${l.length}</h3>${grid(l)}`).join("");
+    } else body = grid(shown);
+    UX.fill(host, "grid", shown.length ? `${body}<div class="small off" style="margin-top:10px">${shown.length} élément${shown.length > 1 ? "s" : ""} — le dernier fichier de chaque nom, par mission. Un clic ouvre la mission ; l'œil masque ou réaffiche toute la mission ; la pastille est la note du juge (S 98-100, A 90-98, B 80-90, C 70-80, D sous 70).</div>` : body);
     if (!host._wired) {
       host._wired = true;
-      host.addEventListener("click", (e) => { const b = e.target.closest("[data-gal]"); if (b) { galState.type = b.dataset.gal; render(); } });
-      host.addEventListener("change", (e) => { if (e.target.id === "gal-project") { galState.project = e.target.value; render(); } });
+      host.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-gal]"); if (b) { galState.type = b.dataset.gal; render(); return; }
+        const t = e.target.closest("[data-tier]"); if (t) { galState.tier = t.dataset.tier; render(); return; }
+        const v = e.target.closest("[data-view]"); if (v) { galState.view = v.dataset.view; render(); }
+      });
+      host.addEventListener("change", (e) => {
+        if (e.target.id === "gal-project") { galState.project = e.target.value; render(); }
+        if (e.target.id === "gal-group") { galState.group = e.target.checked; render(); }
+      });
+      document.addEventListener("ux:visibility", () => { if (host.isConnected && host.dataset.tool === "galerie") render(); });
     }
   }
   setInterval(() => typeof liveTick === "function" && liveTick("studioCreation", 8000), 5000);

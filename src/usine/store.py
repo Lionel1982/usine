@@ -128,11 +128,15 @@ class Store:
             raise KeyError(f"{model.__name__} {id_} not found")
         return obj
 
-    def find(self, model: type[M], order: str = "id", limit: int | None = None, **where: Any) -> list[M]:
-        """Equality filters on indexed columns; a list/tuple/set value means IN (...)."""
+    def find(self, model: type[M], order: str = "id", limit: int | None = None, since: str | None = None, **where: Any) -> list[M]:
+        """Equality filters on indexed columns; a list/tuple/set value means IN (...).
+        `since` (ISO date, UTC): only the documents written at or after it (updated_at column)."""
         name = _TABLE_OF[model]
         allowed = set(TABLES[name][1]) | {"id"}
         clauses, args = [], []
+        if since:
+            clauses.append("updated_at>=?")
+            args.append(since)
         for col, val in where.items():
             if col not in allowed:
                 raise ValueError(f"{col} is not an indexed column of {name}")
@@ -182,11 +186,15 @@ class Store:
             )
             return ev.model_copy(update={"id": cur.lastrowid})
 
-    def events(self, after: int = 0, ticket_id: str | None = None, limit: int = 500) -> list[Event]:
+    def events(self, after: int = 0, ticket_id: str | None = None, limit: int = 500, type: str | None = None) -> list[Event]:
+        """`type`: only the events of this type (filtered in SQL, so a reader of one kind does not parse them all)."""
         sql, args = "SELECT id, doc FROM events WHERE id>?", [after]
         if ticket_id:
             sql += " AND ticket_id=?"
             args.append(ticket_id)
+        if type:
+            sql += " AND type=?"
+            args.append(type)
         sql += " ORDER BY id LIMIT ?"
         args.append(limit)
         with self._lock:

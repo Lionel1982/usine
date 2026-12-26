@@ -1,6 +1,6 @@
 # Capability Engine : acquérir et utiliser des compétences
 
-État au 23/12/2026, branche `feat/capability-engine` (non fusionnée dans la branche vivante).
+État au 26/12/2026 : le moteur est fusionné dans la branche vivante (`capability_engine.py`). L'orchestrateur le branche au démarrage (`capability_engine.bind`) et le fait tourner à chaque cycle (`tick`). Si ce branchement échoue, la production continue mais la fonction est signalée **dégradée** : journal avec trace, pastille ⚠ dans l'entête de l'appli (`/api/chrome`, `version.degraded`), nouvel essai automatique toutes les 5 minutes (`degraded.py`).
 
 ## La boucle
 
@@ -55,7 +55,7 @@ revanche en acquérir une autre pour le même besoin, avec un nouvel avis.
 
 - Rien n'est installé dans l'environnement de l'usine : chaque skill a son dossier `<home>/sandbox/<skill>/<version>`.
 - Pas de compilation de code source téléchargé (wheels uniquement, sauf réglage explicite).
-- Licence lue avant installation ; non commerciale, restrictive pour l'UE ou inconnue : refus.
+- Licence lue avant installation et **notée comme information** (non commerciale, restrictive pour l'UE, inconnue : avertissement visible dans la recherche et le rapport). Elle ne refuse jamais un moteur ni un modèle (règle de the owner du 24/12) : l'usine exploite les outils mis à sa disposition, elle n'est pas un service d'évaluation juridique. Restent des motifs de refus : service payant ou clé d'API, dépôt archivé, matériel insuffisant.
 - Un essai raté retire le composant et son dossier. Retirer une skill : supprimer `<home>/components/acq.*.json`
   et son dossier `sandbox` ; l'usine repart comme avant.
 - Limite : la virtualenv isole les dépendances, pas le processus. Un paquet malveillant s'exécuterait avec les droits

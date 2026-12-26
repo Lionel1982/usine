@@ -86,6 +86,7 @@ class RunContext:
     # the component contract (docs/component-contract.md): where to report progress, and a folder that stays between runs
     progress_file: Path | None = None
     state_dir: Path | None = None
+    registry: Any = None  # component registry when available (roster creation in the planner)
 
     def progress(self, done: int, total: int, step: str = "", eta_s: float | None = None) -> None:
         """Best effort: a progress report never fails a run."""

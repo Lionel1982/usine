@@ -24,9 +24,169 @@ from typing import Any
 from .contracts import Run, Task, Ticket, TicketStatus
 
 SCHEMA = "usine.agent_profile@1"
-STATUSES = ("hypothesis", "experimented", "validated", "reusable", "contested", "rejected")
+STATUSES = ("hypothesis", "experimented", "validated", "reusable", "contested", "rejected", "retire")
 TRUSTED = ("validated", "reusable")
 MIN_VALIDATION_MISSIONS = 2
+IDENTITY_ORIGIN = "deterministe_depuis_agent_id"
+# Prénoms sobres et neutres : aucun mot de métier, aucun rôle. L'identité est un
+# prénom stable dérivé de l'agent_id, jamais une seconde fiche ni une réécriture.
+_IDENTITY_NAMES = (
+    "Adrien", "Alban", "Alexandre", "Alice", "Amélie", "Anatole", "André", "Antoine",
+    "Armand", "Arthur", "Augustin", "Aurélien", "Bastien", "Benjamin", "Bernard", "Bertrand",
+    "Blanche", "Camille", "Céleste", "Céline", "Charles", "Chloé", "Clara", "Claude",
+    "Clément", "Colette", "Constance", "Corentin", "Damien", "Daniel", "David", "Denise",
+    "Denis", "Diane", "Didier", "Dominique", "Édouard", "Élise", "Éléonore", "Émile",
+    "Emma", "Emmanuel", "Étienne", "Eugène", "Éva", "Fabien", "Fanny", "Félix",
+    "Ferdinand", "Florence", "François", "Frank", "Gabriel", "Gaël", "Geneviève", "Georges",
+    "Gérard", "Gilbert", "Gilles", "Grégoire", "Guillaume", "Henri", "Hélène", "Hugo",
+    "Inès", "Irène", "Isabelle", "Jacques", "Jeanne", "Jean", "Jérôme", "Joël",
+    "Joseph", "Jules", "Julien", "Justine", "Karine", "Laurent", "Léa", "Léon",
+    "Léonie", "Louis", "Louise", "Luc", "Lucas", "Lucie", "Lucien", "Madeleine",
+    "Manon", "Marc", "Marcel", "Marguerite", "Marie", "Marion", "Martin", "Mathieu",
+    "Mathilde", "Maurice", "Maxime", "Michel", "Mireille", "Monique", "Nadine", "Nathalie",
+    "Nicolas", "Noël", "Noémie", "Olivier", "Pascal", "Patricia", "Paul", "Pauline",
+    "Philippe", "Pierre", "Quentin", "Rachel", "Raymond", "Régine", "Rémi", "Renée",
+    "Abel", "Achille", "Adeline", "Agathe", "Albert", "Alex", "Alfred", "Alphonse",
+    "Amaury", "Ambroise", "Anne", "Annick", "Annie", "Antonin", "Ariane", "Arnaud",
+    "Aubin", "Audrey", "Aurore", "Axel", "Baptiste", "Barbara", "Blaise", "Brigitte",
+    "Bruno", "Catherine", "Charlotte", "Christian", "Christophe", "Claire", "Claudine", "Coralie",
+    "Corinne", "Cyprien", "Delphine", "Dimitri", "Doriane", "Dylan", "Edgar", "Edmond",
+    "Edwige", "Elisa", "Enzo", "Eric", "Ernest", "Esther", "Ewen", "Fabrice",
+    "Faustine", "Fernand", "Flavie", "Fleur", "Florent", "Florian", "Gaston", "Geoffroy",
+    "Ghislaine", "Gladys", "Gwendoline", "Hector", "Hippolyte", "Honorine", "Hubert", "Hugues",
+    "Igor", "Isaac", "Isidore", "Ivan", "Jacky", "Jacqueline", "Janine", "Jasmine",
+    "Jeanine", "Jocelyn", "Jodie", "Jordan", "Josette", "Josiane", "Julie", "Juliette",
+    "Justin", "Kelly", "Kevin", "Killian", "Kim", "Laurence", "Laurine", "Lazare",
+    "Lena", "Leslie", "Lila", "Lilian", "Lise", "Lola", "Lorraine", "Lydie",
+    "Lysandre", "Maeva", "Magalie", "Malo", "Marceau", "Margot", "Marina", "Marthe",
+    "Martine", "Maryse", "Mateo", "Mathis", "Maud", "Mila", "Milena", "Morgan",
+    "Morgane", "Muriel", "Myriam", "Naomi", "Nathan", "Nell", "Nelly", "Nina",
+    "Noah", "Nolwenn", "Norbert", "Nour", "Octave", "Odette", "Odile", "Olivia",
+    "Ondine", "Orane", "Oscar", "Pamela", "Patrice", "Paule", "Peggy", "Perrine",
+    "Pierrick", "Priscille", "Prosper", "Prune", "Raoul", "Rebecca", "Renaud", "Richard",
+    "Robert", "Rodrigue", "Roland", "Romain", "Romane", "Rosalie", "Rose", "Roxane",
+    "Rudy", "Ruth", "Sabine", "Sabrina", "Samuel", "Sandrine", "Saskia", "Serge",
+    "Sibylle", "Simon", "Simone", "Solange", "Sonia", "Sophie", "Suzanne", "Sylvain",
+    "Sylvie", "Tania", "Tatiana", "Teddy", "Tanguy", "Thibault", "Thierry", "Thomas",
+    "Tiphaine", "Titouan", "Tony", "Tristan", "Ulysse", "Urbain", "Ursule", "Valentin",
+    "Vanessa", "Victor", "Victoire", "Vincent", "Virginie", "Viviane", "Vivien", "Vladimir",
+    "Wanda", "Wilfried", "William", "Willy", "Yann", "Yannick", "Yves", "Yvette",
+    "Yvonne", "Yoann", "Zacharie",
+)
+
+_IDENTITY_MAP_CACHE: dict[tuple[str, tuple[tuple[str, str, int], ...]], dict[str, str]] = {}
+
+
+def _identity_name(agent_id: Any) -> str:
+    value = str(agent_id or "")
+    if not value:
+        return ""
+    digest = hashlib.sha1(value.encode("utf-8")).hexdigest()
+    return _IDENTITY_NAMES[int(digest, 16) % len(_IDENTITY_NAMES)]
+
+
+def _identity_candidate(agent_id: str, k: int) -> str:
+    digest = hashlib.sha1(f"{agent_id}:{k}".encode()).hexdigest()
+    return _IDENTITY_NAMES[int(digest, 16) % len(_IDENTITY_NAMES)]
+
+
+def _first_free_identity_name(agent_id: str, taken: set[str]) -> str:
+    k = 0
+    while True:
+        name = _identity_candidate(agent_id, k)
+        if name not in taken:
+            return name
+        k += 1
+
+
+def _profile_identity_name(profile: dict[str, Any]) -> str:
+    identity = profile.get("identity") if isinstance(profile.get("identity"), dict) else {}
+    return str(identity.get("name") or "").strip()
+
+
+def identity_map(home: str | Path) -> dict[str, str]:
+    """Nom unique de chaque fiche du home, résolu sans collision.
+
+    Les fiches sont parcourues par (created_at, agent_id). Un ``identity.name`` stocké
+    prime et réserve son nom ; sinon la fiche reçoit le premier prénom libre de sa
+    séquence sha1(agent_id + ":k"). Le cache est invalidé dès que la liste des fiches
+    (ou une révision) change. Lecture seule : aucune écriture.
+    """
+    key_home = str(Path(home))
+    signature: list[tuple[str, str, int]] = []
+    root = Path(home) / "agent_profiles"
+    if root.is_dir():
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            try:
+                versions = _versions(home, folder.name)
+            except ValueError:
+                continue
+            if not versions:
+                continue
+            latest = versions[-1]
+            try:
+                stamp = latest.stat().st_mtime_ns
+            except OSError:
+                stamp = 0
+            signature.append((folder.name, latest.name, stamp))
+    cache_key = (key_home, tuple(signature))
+    cached = _IDENTITY_MAP_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
+    profiles = [p for p in list_profiles(home) if str(p.get("agent_id") or "")]
+    profiles.sort(key=lambda p: (str(p.get("created_at") or ""), str(p.get("agent_id") or "")))
+    taken: set[str] = set()
+    stored_names: dict[str, str] = {}
+    for profile in profiles:
+        agent_id = str(profile.get("agent_id") or "")
+        stored = _profile_identity_name(profile)
+        if stored:
+            stored_names[agent_id] = stored
+            taken.add(stored)
+    names: dict[str, str] = {}
+    for profile in profiles:
+        agent_id = str(profile.get("agent_id") or "")
+        if agent_id in names:
+            continue
+        if agent_id in stored_names:
+            names[agent_id] = stored_names[agent_id]
+            continue
+        name = _first_free_identity_name(agent_id, taken)
+        names[agent_id] = name
+        taken.add(name)
+    if len(_IDENTITY_MAP_CACHE) >= 64:
+        _IDENTITY_MAP_CACHE.clear()
+    _IDENTITY_MAP_CACHE[cache_key] = dict(names)
+    return names
+
+
+def agent_identity(profile_or_agent_id: Any, home: str | Path | None = None) -> dict[str, str]:
+    """Identité lisible et stable d'un agent : prénom déterministe + rôle de la fiche.
+
+    Fonction pure : aucune écriture. Une fiche qui stocke ``identity.name`` le prime ;
+    avec ``home``, le nom vient de ``identity_map`` (sans collision entre fiches) ;
+    sans ``home``, une ancienne fiche reçoit le nom du hash simple de son ``agent_id``.
+    """
+    if isinstance(profile_or_agent_id, dict):
+        profile: dict[str, Any] = profile_or_agent_id
+        agent_id = str(profile.get("agent_id") or "")
+        profession = profile.get("profession") if isinstance(profile.get("profession"), dict) else {}
+        role = str(profession.get("title") or "").strip() or agent_id
+        stored_name = _profile_identity_name(profile)
+    else:
+        agent_id = str(profile_or_agent_id or "")
+        role = ""
+        stored_name = ""
+    if stored_name:
+        name = stored_name
+    elif not agent_id:
+        name = ""
+    elif home is not None:
+        mapping = identity_map(home)
+        name = mapping.get(agent_id) or _first_free_identity_name(agent_id, set(mapping.values()))
+    else:
+        name = _identity_name(agent_id)
+    return {"name": name, "role": role}
 
 
 def _now() -> str:
@@ -99,24 +259,72 @@ def list_profiles(home: str | Path) -> list[dict[str, Any]]:
     return out
 
 
-def recommend_agent(home: str | Path, request: str, limit: int = 3) -> list[dict[str, Any]]:
-    """PLAN-002: rank declared professions/specialties against a request (no model call)."""
+def recommend_agent(
+    home: str | Path, request: str, limit: int = 3, store: Any = None,
+) -> list[dict[str, Any]]:
+    """PLAN-002: rank declared professions/specialties against a request (no model call).
+
+    Le score lexical (mots du métier + statut de confiance) reçoit un terme borné (±1 au plus,
+    jamais seul) tiré de la fiabilité qualitative et du niveau, avec son motif dans ``why``.
+    Sans preuve suffisante, le score et le motif restent inchangés.
+    """
     plain = unicodedata.normalize("NFKD", (request or "").lower()).encode("ascii", "ignore").decode("ascii")
     wanted = {w for w in re.split(r"[^a-z0-9]+", plain) if len(w) > 2}
-    rows: list[dict[str, Any]] = []
-    for profile in list_profiles(home):
-        text = " ".join([str((profile.get("profession") or {}).get("title") or ""),
-                         str((profile.get("profession") or {}).get("mandate") or ""),
-                         " ".join(profile.get("specialties") or [])])
-        norm = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode("ascii")
-        words = {w for w in re.split(r"[^a-z0-9]+", norm) if len(w) > 2}
-        overlap = sorted(wanted & words)
-        score = len(overlap) + (1 if profile.get("status") in TRUSTED else 0)
-        rows.append({"agent_id": profile.get("agent_id"), "score": score,
-                     "why": "mots du métier : " + ", ".join(overlap[:6]) if overlap else "aucune correspondance textuelle",
-                     "profession": (profile.get("profession") or {}).get("title", ""), "status": profile.get("status")})
-    rows.sort(key=lambda r: (-int(r["score"]), str(r["agent_id"])))
-    return rows[:limit]
+    signals: dict[str, dict[str, Any]] = {}
+    selection: dict[str, Any] = {}
+    opened_store = None
+    if store is None:
+        try:
+            from .config import load
+            from .store import Store
+
+            db_path = load(home).db_path
+            if Path(db_path).is_file():
+                opened_store = Store(db_path)
+                store = opened_store
+        except Exception:
+            store = None
+    try:
+        if store is not None:
+            try:
+                from . import team_selection
+
+                # en observation (défaut) aucun ajustement n'est appliqué : pas de calcul non plus
+                if team_selection.selection_mode(home) != "active":
+                    raise LookupError("selection not active")
+                signals = team_selection.agent_signals(home, store)
+                selection = team_selection.selection_rules(home)
+            except Exception:
+                signals = {}
+                selection = {}
+        rows: list[dict[str, Any]] = []
+        for profile in list_profiles(home):
+            text = " ".join([str((profile.get("profession") or {}).get("title") or ""),
+                             str((profile.get("profession") or {}).get("mandate") or ""),
+                             " ".join(profile.get("specialties") or [])])
+            norm = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode("ascii")
+            words = {w for w in re.split(r"[^a-z0-9]+", norm) if len(w) > 2}
+            overlap = sorted(wanted & words)
+            base_score = len(overlap) + (1 if profile.get("status") in TRUSTED else 0)
+            score: int | float = base_score
+            why = "mots du métier : " + ", ".join(overlap[:6]) if overlap else "aucune correspondance textuelle"
+            agent_id = str(profile.get("agent_id") or "")
+            signal = signals.get(agent_id)
+            if base_score > 0 and signal is not None and signal.get("reliability") is not None:
+                from . import team_selection
+
+                adjustment, motif = team_selection.recommendation_adjustment(signal, selection)
+                if adjustment:
+                    score = round(base_score + adjustment, 3)
+                    why += f" ; {motif} (ajustement borné {adjustment:+.2f})"
+            rows.append({"agent_id": profile.get("agent_id"), "score": score,
+                         "why": why,
+                         "profession": (profile.get("profession") or {}).get("title", ""), "status": profile.get("status")})
+        rows.sort(key=lambda r: (-float(r["score"]), str(r["agent_id"])))
+        return rows[:limit]
+    finally:
+        if opened_store is not None:
+            opened_store.close()
 
 
 def progression(home: str | Path, agent_id: str) -> dict[str, Any]:
@@ -158,7 +366,10 @@ def _rollup_status(methods: list[dict[str, Any]]) -> str:
     return "hypothesis"
 
 
-def _next_revision(home: str | Path, agent_id: str, profile: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
+def _next_revision(
+    home: str | Path, agent_id: str, profile: dict[str, Any], change: dict[str, Any], *,
+    status: str | None = None,
+) -> dict[str, Any]:
     versions = _versions(home, agent_id)
     revision = len(versions) + 1
     new = copy.deepcopy(profile)
@@ -166,7 +377,10 @@ def _next_revision(home: str | Path, agent_id: str, profile: dict[str, Any], cha
     new["revision"] = revision
     new["previous_revision"] = int(previous) if previous.isdigit() else None
     new["updated_at"] = _now()
-    new["status"] = _rollup_status(new.get("methods") or [])
+    # An administrative status ("retire") is kept across ordinary revisions until
+    # the owner/rule explicitly reactivates the profile. Ordinary profiles keep
+    # the existing evidence rollup unchanged.
+    new["status"] = status or ("retire" if str(profile.get("status") or "") == "retire" else _rollup_status(new.get("methods") or []))
     new["change"] = change
     _write(_dir(home, agent_id) / f"v{revision:04d}.json", new)
     return new
@@ -182,6 +396,7 @@ def create_initial(
     specialties: list[str] | None = None,
     required_capabilities: list[str] | None = None,
     gaps: list[str] | None = None,
+    expert_domain: str = "",
 ) -> dict[str, Any]:
     """Create revision 1. A profession and available capabilities are not mastery claims."""
     _check_agent_id(agent_id)
@@ -190,9 +405,11 @@ def create_initial(
     if not str(title).strip() or not str(mandate).strip():
         raise ValueError("a profession needs a title and a mandate")
     stamp = _now()
+    taken = set(identity_map(home).values())
     profile = {
         "schema": SCHEMA, "agent_id": agent_id, "revision": 1,
         "created_at": stamp, "updated_at": stamp, "previous_revision": None,
+        "identity": {"name": _first_free_identity_name(agent_id, taken), "origin": IDENTITY_ORIGIN},
         "profession": {"id": _slug(profession_id or title), "title": str(title).strip(), "mandate": str(mandate).strip()},
         "specialties": _strings(specialties), "required_capabilities": _strings(required_capabilities),
         "gaps": _strings(gaps), "methods": [], "missions": [],
@@ -207,6 +424,8 @@ def create_initial(
             "proposed_by": "profession_template", "decided_by": "factory_rule",
         },
     }
+    if str(expert_domain or "").strip():
+        profile["expert_domain"] = str(expert_domain).strip()
     _write(_dir(home, agent_id) / "v0001.json", profile)
     return profile
 
@@ -244,6 +463,67 @@ def specialize(
         "kind": "specialized", "summary": "Spécialisation de l'agent : " + ", ".join(changed) + ".",
         "changed": changed, "proposed_by": str(by or "owner"), "decided_by": "owner", "reason": str(reason or ""),
     })
+
+
+def add_aliases(
+    home: str | Path, agent_id: str, aliases: list[str] | tuple[str, ...],
+    *, by: str = "owner", reason: str = "",
+) -> dict[str, Any]:
+    """Ajoute des alias historisés à une fiche dans une nouvelle révision ``alias_added``.
+
+    Les anciennes révisions ne sont jamais réécrites ; ``rollback`` permet de revenir
+    à une révision sans alias (nouvelle révision, historique conservé).
+    """
+    current = load_profile(home, agent_id)
+    existing = _strings(current.get("aliases"))
+    added = [alias for alias in _strings(aliases) if alias not in existing]
+    if not added:
+        return current
+    new = copy.deepcopy(current)
+    new["aliases"] = existing + added
+    change = {
+        "kind": "alias_added",
+        "summary": "Alias ajoutés : " + ", ".join(added) + ".",
+        "aliases_added": added,
+        "proposed_by": str(by or "owner"),
+        "decided_by": "owner",
+        "reason": str(reason or ""),
+    }
+    return _next_revision(home, agent_id, new, change)
+
+
+def set_title(
+    home: str | Path, agent_id: str, title: str,
+    *, by: str = "owner", reason: str = "",
+) -> dict[str, Any]:
+    """Change le titre (rôle affiché) dans une nouvelle révision ``title_changed``.
+
+    L'ancien titre est conservé dans les alias ; l'identifiant, la clé de domaine et
+    tout l'historique restent intacts (``rollback`` revient à l'ancien titre).
+    """
+    current = load_profile(home, agent_id)
+    profession = dict(current.get("profession") or {})
+    old_title = " ".join(str(profession.get("title") or "").split())
+    new_title = " ".join(str(title or "").split())
+    if not new_title or new_title == old_title:
+        return current
+    new = copy.deepcopy(current)
+    profession["title"] = new_title
+    new["profession"] = profession
+    aliases = _strings(current.get("aliases"))
+    if old_title and old_title not in aliases:
+        aliases.append(old_title)
+    new["aliases"] = [alias for alias in aliases if alias != new_title]
+    change = {
+        "kind": "title_changed",
+        "summary": f"Titre : « {old_title} » → « {new_title} » (ancien titre gardé en alias).",
+        "title_before": old_title,
+        "title_after": new_title,
+        "proposed_by": str(by or "owner"),
+        "decided_by": "owner",
+        "reason": str(reason or ""),
+    }
+    return _next_revision(home, agent_id, new, change)
 
 
 def _new_method(item: dict[str, Any], source_ticket_id: str, proposed_by: str, stamp: str) -> dict[str, Any] | None:
@@ -314,6 +594,8 @@ def _method_used(task: dict[str, Any], method: dict[str, Any]) -> bool:
 
 def _observation_success(obs: dict[str, Any]) -> bool:
     status = str(obs.get("ticket_status") or "").lower()
+    if status in ("done", "succeeded") and obs.get("owner_accepted"):
+        return True  # the owner accepted it (with reserve): a success for the agents who worked on it
     return (
         status in ("done", "succeeded")
         and bool(obs.get("criteria_all_satisfied"))
@@ -369,6 +651,8 @@ def record_mission(home: str | Path, agent_id: str, observation: dict[str, Any])
     used_ids: list[str] = []
     promoted: list[dict[str, str]] = []
     for method in new.get("methods") or []:
+        if method.get("withdrawn"):
+            continue  # entrée retirée par le propriétaire : ni utilisée, ni créditée, ni promue
         method_id = method.get("method_id")
         used_any = any(_method_used(t, method) for t in assigned)
         if not used_any:
@@ -443,6 +727,38 @@ def refresh_mission(home: str | Path, agent_id: str, observation: dict[str, Any]
     return _next_revision(home, agent_id, new, change)
 
 
+def set_method_withdrawn(
+    home: str | Path, agent_id: str, method_id: str, withdrawn: bool, *, by: str = "the owner", reason: str = "",
+) -> dict[str, Any]:
+    """Retire (ou rétablit) une entrée de la fiche sans rien effacer : nouvelle révision historisée.
+
+    L'entrée garde son statut, ses preuves et sa place dans l'historique ; marquée ``withdrawn`` elle n'est plus
+    injectée dans le contexte de l'agent (méthodes, précautions) et ne reçoit plus de crédit ni de promotion.
+    Rétablir est l'opération inverse, aussi historisée.
+    """
+    current = load_profile(home, agent_id)
+    new = copy.deepcopy(current)
+    method = next((m for m in new.get("methods") or [] if str(m.get("method_id") or m.get("claim_id") or "") == str(method_id)), None)
+    if method is None:
+        raise KeyError(method_id)
+    title = str(method.get("title") or method_id)
+    if withdrawn:
+        if method.get("withdrawn"):
+            return current
+        method["withdrawn"] = {"by": str(by or "the owner"), "at": _now(), "reason": str(reason or "")}
+        kind, summary = "method_withdrawn", f"Entrée « {title} » retirée par {by or 'the owner'}."
+    else:
+        if not method.get("withdrawn"):
+            return current
+        method.pop("withdrawn", None)
+        kind, summary = "method_restored", f"Entrée « {title} » rétablie par {by or 'the owner'}."
+    change = {
+        "kind": kind, "summary": summary, "method_id": str(method_id), "proposed_by": str(by or "the owner"),
+        "decided_by": "owner", "reason": str(reason or ""),
+    }
+    return _next_revision(home, agent_id, new, change)
+
+
 def rollback(home: str | Path, agent_id: str, to_revision: int, *, by: str = "owner", reason: str = "") -> dict[str, Any]:
     """Restore an earlier revision as a new revision; never delete the intervening history."""
     versions = _versions(home, agent_id)
@@ -472,9 +788,9 @@ def _method_line(method: dict[str, Any], with_status: bool) -> str:
 
 def profile_brief(profile: dict[str, Any], *, include_experimental: bool = False, limit: int = 3200) -> str:
     """Compact planner text. Hypotheses/experimented methods are excluded unless explicit training."""
-    methods = [m for m in profile.get("methods") or [] if m.get("status") in TRUSTED or (
+    methods = [m for m in profile.get("methods") or [] if not m.get("withdrawn") and (m.get("status") in TRUSTED or (
         include_experimental and m.get("status") in ("hypothesis", "experimented", "contested")
-    )]
+    ))]
     lines = [
         "AGENT PROFILE (versioned, evidence-based; do not invent mastery):",
         f"- agent {profile.get('agent_id')} | revision {profile.get('revision')} | status {profile.get('status')}",
@@ -503,7 +819,8 @@ def planner_lessons(home: str | Path, agent_id: str, limit: int = 6) -> str:
     except Exception:
         return ""
     rows = [m for m in profile.get("methods") or []
-            if str(m.get("method_id") or "").startswith("lesson-") and str(m.get("status")) != "rejected"]
+            if str(m.get("method_id") or "").startswith("lesson-") and str(m.get("status")) != "rejected"
+            and not m.get("withdrawn")]
     return "\n".join(f"- [{m.get('status', 'hypothesis')}] {m.get('title', '')}: {str(m.get('summary') or '')[:500]}" for m in rows[:limit])
 
 
@@ -672,9 +989,20 @@ def observe_ticket(host: Any, ticket_id: str) -> dict[str, Any]:
             for c in criteria
         ],
         "criteria_all_satisfied": bool(progress.get("criteria_all_satisfied", False)),
+        "owner_accepted": bool(_owner_accepted(host, ticket_id)),
         "review_blocks": blocks, "evidence_ids": evidence_ids, "artifact_ids": artifact_ids,
         "tasks": task_rows, "gaps": gaps,
     }
+
+
+def _owner_accepted(host: Any, ticket_id: str) -> Any:
+    try:
+        from . import owner_acceptance
+
+        store = getattr(getattr(host, "engine", None), "store", None) or getattr(host, "store", None)
+        return owner_acceptance.get(store, ticket_id)
+    except Exception:
+        return None
 
 
 def collect_finished(host: Any) -> list[dict[str, Any]]:
@@ -690,18 +1018,29 @@ def collect_finished(host: Any) -> list[dict[str, Any]]:
     if store is None:
         return []
     pending: dict[tuple[str, str], None] = {}
+    ticket_agents: dict[str, set[str]] = {}
     for status in (TicketStatus.DONE, TicketStatus.FAILED):
         for ticket in store.find(Ticket, status=status):
             for task in store.find(Task, ticket_id=ticket.id):
                 agent_id = str((task.params or {}).get("agent_id") or "")
                 if agent_id:
                     pending[(agent_id, ticket.id)] = None
+                    ticket_agents.setdefault(ticket.id, set()).add(agent_id)
     out: list[dict[str, Any]] = []
     for agent_id, ticket_id in pending:
         try:
             if not _versions(home, agent_id):
                 continue
             observation = observe_ticket(host, ticket_id)
+            if len(ticket_agents.get(ticket_id, set())) > 1:
+                observation = {
+                    **observation,
+                    "tasks": [
+                        row for row in observation.get("tasks") or []
+                        if isinstance(row, dict)
+                        and str((row.get("params") or {}).get("agent_id") or row.get("agent_id") or "") == agent_id
+                    ],
+                }
             result = record_mission(home, agent_id, observation)
             if result.get("changed") and not result.get("used_methods"):
                 if _observation_success(observation):

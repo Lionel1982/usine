@@ -111,6 +111,7 @@ def _ticket_row(
         ticket.status, deliverables=outcome.deliverable_facts(artifacts), criteria_evaluable=progress is not None,
         required_total=len(required), required_satisfied=len(satisfied), criteria_met=criteria_met,
         review_decision=reviews["decision"], upheld_blocks=reviews["upheld_blocks"],
+        owner_accepted=outcome._owner(store, ticket.id),
     )
     missing_artifacts = sorted({aid for t in tasks for aid in (t.artifact_ids or []) if aid not in artifact_ids})
     orphan_artifacts = sorted({a.id for a in artifacts if a.task_id and a.task_id not in task_ids})

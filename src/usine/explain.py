@@ -30,8 +30,12 @@ def ticket_explanation(store: Any, ticket_id: str, home: str | None = None) -> d
                 profile = agent_profiles.load_profile(home, agent_id) if home else {}
             except Exception:
                 profile = {}
-            agents[agent_id] = {"agent_id": agent_id, "revision": profile.get("revision"), "status": profile.get("status"),
-                                "profession": (profile.get("profession") or {}).get("title", "")}
+            identity = agent_profiles.agent_identity(profile, home=home) if profile else {"name": "", "role": ""}
+            agents[agent_id] = {
+                "agent_id": agent_id, "revision": profile.get("revision"), "status": profile.get("status"),
+                "profession": (profile.get("profession") or {}).get("title", ""),
+                "agent_name": identity["name"], "agent_role": identity["role"],
+            }
         attempts = sorted(store.find(Run, task_id=task.id), key=lambda r: (str(r.started_at or ""), r.id))
         attempt_rows = []
         for r in attempts:

@@ -9,7 +9,7 @@ import pytest
 
 from usine.app import build
 from usine.config import load
-from usine.contracts import Task
+from usine.contracts import Task, TaskStatus
 from usine.web import Api, make_handler, waves
 
 
@@ -43,6 +43,63 @@ def test_request_creates_ticket_with_planning_task(srv):
     assert [x["capability"] for x in t["tasks"]] == ["plan.request"]
     ov = call(base, "/api/overview")
     assert ov["active_tickets"][0]["id"] == res["ticket"]["id"]
+
+
+def test_ticket_detail_exposes_task_agents_and_participants(srv):
+    from usine import agent_profiles
+
+    u, base = srv
+    tid = call(base, "/api/requests", {"text": "Une image du renard"})["ticket"]["id"]
+    profile = agent_profiles.create_initial(
+        u.settings.home, "agent_image", profession_id="image", title="Producteur d'images",
+        mandate="Produire des images vérifiées.", required_capabilities=["media.image"],
+    )
+    identity = agent_profiles.agent_identity(profile)
+    task = Task(
+        ticket_id=tid, title="Produire l'image", capability="media.image",
+        status=TaskStatus.SUCCEEDED, outputs={"verified": True},
+        params={"agent_id": "agent_image"},
+    )
+    u.store.put(task)
+    detail = call(base, f"/api/tickets/{tid}")
+    assert detail["task_agents"][task.id]["agent_id"] == "agent_image"
+    assert detail["task_agents"][task.id]["agent_name"] == identity["name"]
+    assert detail["task_agents"][task.id]["agent_role"] == "Producteur d'images"
+    assert detail["task_agents"][task.id]["xp"] > 0
+    assert detail["task_agents"][task.id]["reward"]["points"] == detail["task_agents"][task.id]["xp"]
+    participants = {row["agent_id"]: row for row in detail["participants"]}
+    assert participants["agent_image"]["total"] >= detail["task_agents"][task.id]["xp"]
+    assert "bonus_by_agent" in detail
+    profile_detail = call(base, "/api/agent-profiles/agent_image")
+    assert profile_detail["identity"] == {"name": identity["name"], "role": "Producteur d'images"}
+
+
+def test_run_failed_event_and_task_agents_expose_agent_name_and_role(srv):
+    from usine import agent_profiles
+
+    u, base = srv
+    profile = agent_profiles.create_initial(
+        u.settings.home, "agent_image", profession_id="image", title="Producteur d'images",
+        mandate="Produire des images vérifiées.", required_capabilities=["media.image"],
+    )
+    identity = agent_profiles.agent_identity(profile)
+    ticket = u.engine.create_ticket("Mission événement agent")
+    u.engine.activate(ticket.id)
+    (task,) = u.engine.add_tasks(ticket.id, [Task(
+        ticket_id=ticket.id, title="Produire l'image", capability="media.image",
+        params={"agent_id": "agent_image"},
+    )])
+    run = u.engine.start_run(task.id, "builtin.expert")
+    u.engine.fail_run(run.id, "erreur de test")
+    detail = call(base, f"/api/tickets/{ticket.id}")
+    failed = next(event for event in detail["events"] if event["type"] == "run.failed")
+    assert failed["data"]["agent_id"] == "agent_image"
+    assert failed["data"]["agent_name"] == identity["name"]
+    assert failed["data"]["agent_role"] == "Producteur d'images"
+    entry = detail["task_agents"][task.id]
+    assert entry["agent_id"] == "agent_image"
+    assert entry["agent_name"] == identity["name"]
+    assert entry["agent_role"] == "Producteur d'images"
 
 
 def test_actions_and_messages(srv):

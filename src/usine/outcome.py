@@ -70,6 +70,7 @@ def classify(
     status: str, *, deliverables: dict[str, int], criteria_evaluable: bool = False, required_total: int = 0,
     required_satisfied: int = 0, criteria_met: bool = False, review_decision: str | None = None,
     upheld_blocks: int = 0,
+    owner_accepted: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pure decision. Returns {"outcome", "label", "reason", "success"}; success is True only for `succeeded`."""
     status = str(getattr(status, "value", status))
@@ -90,6 +91,11 @@ def classify(
         return out(FAILED, f"fichiers invalides : {deliverables['invalid']} fichier(s) livrable(s) dont le contenu n'est pas celui de l'extension")
     if produced == 0 and empty:
         return out(FAILED, f"livrable vide ({empty} fichier(s) de 0 octet)")
+    if owner_accepted and produced > 0:
+        # the owner's recorded decision (owner_acceptance.py): a success that carries its reserves, never a silent one
+        res = out(SUCCEEDED, "accept\u00e9 par le propri\u00e9taire avec r\u00e9serve" + (f" : {len(owner_accepted.get('reserves') or [])} r\u00e9serve(s) not\u00e9e(s)" if owner_accepted.get("reserves") else ""))
+        res["with_reserve"] = True
+        return res
     if review_decision in ("rejected", "redo"):
         return out(FAILED, "la revue refuse le livrable")
     if criteria_evaluable and required_total and required_satisfied / required_total < OFF_BRIEF_RATIO:
@@ -133,7 +139,7 @@ _GENERIC_FAILED = "une étape ne peut plus avancer"
 def _failure_reason(store: Any, ticket_id: str) -> str:
     """The reason carried by the last `ticket.status -> failed` event of the ticket ('' when there is none)."""
     try:
-        events = store.events(ticket_id=ticket_id, limit=100000)
+        events = store.events(ticket_id=ticket_id, limit=100000, type="ticket.status")
     except Exception:
         return ""
     for e in reversed(events):
@@ -141,6 +147,15 @@ def _failure_reason(store: Any, ticket_id: str) -> str:
         if e.type == "ticket.status" and str(getattr(data.get("to"), "value", data.get("to"))) == "failed":
             return str(data.get("reason") or "").strip()[:300]
     return ""
+
+
+def _owner(store: Any, ticket_id: str) -> dict[str, Any] | None:
+    try:
+        from . import owner_acceptance
+
+        return owner_acceptance.get(store, ticket_id)
+    except Exception:
+        return None
 
 
 def for_ticket(store: Any, ticket_id: str, _seen: frozenset[str] = frozenset()) -> dict[str, Any]:
@@ -167,6 +182,7 @@ def for_ticket(store: Any, ticket_id: str, _seen: frozenset[str] = frozenset()) 
         status, deliverables=deliverable_facts(store.find(Artifact, ticket_id=ticket_id)),
         criteria_evaluable=progress is not None, required_total=len(rows), required_satisfied=len(satisfied),
         criteria_met=met, review_decision=last.get("decision"), upheld_blocks=len(last.get("upheld") or []),
+        owner_accepted=_owner(store, ticket_id),
     )
     if result.get("outcome") == FAILED and result.get("reason") == _GENERIC_FAILED:
         why = _failure_reason(store, ticket_id)  # 23/12: the page must say WHY (the last ticket.status -> failed reason)

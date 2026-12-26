@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .adapters.base import Adapter
-from .contracts import ComponentManifest, Task
+from .contracts import Artifact, ComponentManifest, Run, Task
 from .resources import ResourceManager
 from .store import Store
 
@@ -221,12 +221,95 @@ class Registry:
                 caps.setdefault(c.name, []).append(cid)
         return dict(sorted(caps.items()))
 
+    def _selection_settings(self) -> tuple[int, float]:
+        """Seuils de la section ``selection`` d'equipe/regles.json (défauts sûrs)."""
+        try:
+            from . import equipe
+
+            settings = equipe.DEFAULT_RULES.get("selection") or {}
+            path = str(getattr(self.store, "path", "") or "")
+            if path and path != ":memory:":
+                rules, _source = equipe.load_rules(Path(path).resolve().parent)
+                section = rules.get("selection")
+                if isinstance(section, dict):
+                    settings = {**settings, **section}
+            minimum = max(1, int(settings.get("min_tasks", 3)))
+            bound = max(0.0, min(0.15, float(settings.get("quality_bound", 0.15))))
+            if str(settings.get("mode") or "observe").strip().lower() != "active":
+                bound = 0.0  # observation (défaut) : le score des composants reste inchangé
+            return minimum, bound
+        except Exception:
+            return 3, 0.0
+
+    def _component_validation(self) -> dict[str, dict[str, int]]:
+        """Tâches observées et validées par composant, avec la validation de ``equipe``.
+
+        Lecture seule : les statistiques de run du composant ne sont ni lues ni modifiées ici.
+        Une erreur laisse le classement inchangé.
+        """
+        try:
+            from . import equipe
+
+            tasks = list(self.store.find(Task))
+            runs = list(self.store.find(Run))
+            if not tasks or not runs:
+                return {}
+            task_ids_by_component: dict[str, set[str]] = {}
+            for run in runs:
+                component_id = str(getattr(run, "component_id", "") or "")
+                task_id = str(getattr(run, "task_id", "") or "")
+                if component_id and task_id:
+                    task_ids_by_component.setdefault(component_id, set()).add(task_id)
+            if not task_ids_by_component:
+                return {}
+            tasks_by_id = {str(task.id): task for task in tasks}
+            tasks_by_ticket: dict[str, list[Task]] = {}
+            for task in tasks:
+                tasks_by_ticket.setdefault(str(task.ticket_id), []).append(task)
+            artifacts_by_task: dict[str, list[Artifact]] = {}
+            artifacts_by_id: dict[str, Artifact] = {}
+            for artifact in self.store.find(Artifact):
+                artifact_id = str(getattr(artifact, "id", "") or "")
+                if artifact_id:
+                    artifacts_by_id[artifact_id] = artifact
+                task_id = str(getattr(artifact, "task_id", "") or "")
+                if task_id:
+                    artifacts_by_task.setdefault(task_id, []).append(artifact)
+            context = {
+                "artifacts_by_task": artifacts_by_task,
+                "artifacts_by_id": artifacts_by_id,
+            }
+            out: dict[str, dict[str, int]] = {}
+            for component_id, task_ids in task_ids_by_component.items():
+                observed = 0
+                validated = 0
+                for task_id in sorted(task_ids):
+                    task = tasks_by_id.get(task_id)
+                    if task is None:
+                        continue
+                    observed += 1
+                    ticket_tasks = list(tasks_by_ticket.get(str(task.ticket_id), [task]))
+                    verification = equipe._task_verification(
+                        task,
+                        equipe._task_artifacts_for(task, context),
+                        ticket_tasks,
+                    )
+                    if verification.get("validated") and verification.get("counted"):
+                        validated += 1
+                if observed:
+                    out[component_id] = {"validated": validated, "observed": observed}
+            return out
+        except Exception:
+            return {}
+
     # ------------------------------------------------------------------ selection
 
     def candidates(self, task: Task) -> tuple[list[Candidate], list[str]]:
         """Ranked usable candidates, plus the reasons other components were ruled out."""
         ruled_out: list[str] = []
         scored: list[Candidate] = []
+        minimum_tasks, quality_bound = self._selection_settings()
+        qualite = self._component_validation() if quality_bound > 0 else {}
         for cid, m in self.components.items():
             cap = next((c for c in m.capabilities if c.name == task.capability), None)
             if cap is None:
@@ -255,6 +338,16 @@ class Registry:
                 reason = f"{s.successes}/{s.runs} successes on {task.capability}, qualification {self.qualification(s)}"
             else:
                 reason = f"no history on {task.capability}, exploration required (declared prior {cap.quality:.2f})"
+            quality_row = qualite.get(cid)
+            if quality_row and int(quality_row["observed"]) >= minimum_tasks and quality_bound > 0:
+                validated = int(quality_row["validated"])
+                observed_tasks = int(quality_row["observed"])
+                rate = validated / observed_tasks if observed_tasks else 0.0
+                adjustment = max(
+                    -quality_bound, min(quality_bound, (rate - 0.5) * 2.0 * quality_bound),
+                )
+                score += adjustment
+                reason += f", qualité validée {validated}/{observed_tasks}"
             if task.component_hint == cid:
                 score += 10
                 reason = "requested for this task; " + reason

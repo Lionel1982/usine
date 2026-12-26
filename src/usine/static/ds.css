@@ -247,6 +247,8 @@ a.ux-agent:hover { border-color: var(--accent); }
 @keyframes ps-pulse { 50% { opacity: .35; } }
 .ps-item { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 340px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); text-decoration: none; font-size: 12px; white-space: nowrap; }
 .ps-item:hover { border-color: var(--accent); }
+.ps-item a { color: inherit; text-decoration: none; }
+.ps-item a:hover { text-decoration: underline; }
 .ps-t { overflow: hidden; text-overflow: ellipsis; font-weight: 600; min-width: 0; }
 .ps-s { color: var(--text-muted, #8b8378); overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
 .ps-bar { width: 54px; height: 4px; border-radius: 3px; background: var(--border); overflow: hidden; flex: none; }
@@ -288,3 +290,28 @@ a.ux-agent:hover { border-color: var(--accent); }
 
 /* Une couleur par projet (jeu restreint) pour repérer les regroupements d'un coup d'œil */
 .ux-row .main .ux-proj, .ticket-proj, .prod-meta .tag.proj-tag { border-color: var(--pc, var(--accent)); color: var(--pc, var(--accent)); background: color-mix(in srgb, var(--pc, var(--accent)) 14%, transparent); }
+
+.ux-flash { animation: ux-flash 1.6s ease-out; border-radius: 14px; }
+@keyframes ux-flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+
+/* 26/12 : pastille de note (paliers S à D), oeil visible/masquee, plein ecran des images */
+.ux-media .ux-tier { position: absolute; top: 8px; right: 8px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 3px; border-radius: 999px; font-size: 11px; color: #111; background: #888; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.ux-tier b { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 50%; background: rgba(0,0,0,.78); color: #fff; font-size: 11px; }
+.ux-tier i { font-style: normal; font-weight: 600; }
+.ux-tier.tS { background: linear-gradient(135deg, #ffd76a, #f0a93a); }
+.ux-tier.tA { background: #62d08a; }
+.ux-tier.tB { background: #7fb8f5; }
+.ux-tier.tC { background: #f0c04e; }
+.ux-tier.tD { background: #ee6b6b; }
+.ux-tier.none { background: rgba(15,17,21,.7); color: #bbb; padding: 1px 8px; }
+.ux-tier-h { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; font-size: 14px; }
+.ux-tier-h .ux-tier { position: static; box-shadow: none; padding: 1px 3px; }
+.tier-chip.tS.on { background: #f0a93a; color: #111; } .tier-chip.tA.on { background: #62d08a; color: #111; } .tier-chip.tB.on { background: #7fb8f5; color: #111; } .tier-chip.tC.on { background: #f0c04e; color: #111; } .tier-chip.tD.on { background: #ee6b6b; color: #111; }
+.ux-eye-btn, .ux-full-btn { position: absolute; bottom: 8px; z-index: 3; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: rgba(15,17,21,.88); color: var(--text); font-size: 14px; cursor: pointer; }
+.ux-eye-btn { right: 8px; } .ux-full-btn { left: 8px; }
+.ux-eye-btn:hover, .ux-full-btn:hover { border-color: var(--accent); }
+.ux-media.is-hidden .v img, .ux-media.is-hidden .v video { opacity: .35; filter: grayscale(.7); }
+.ux-fs { position: fixed; inset: 0; z-index: 9999; background: rgba(5,6,8,.96); display: grid; place-items: center; cursor: zoom-out; }
+.ux-fs img { max-width: 98vw; max-height: 94vh; object-fit: contain; }
+.ux-fs-bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding: 8px 14px; background: rgba(0,0,0,.6); color: #ddd; font-size: 13px; cursor: default; }
+.ux-fs-bar span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

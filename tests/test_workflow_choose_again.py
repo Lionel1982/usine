@@ -74,3 +74,35 @@ def test_a_workflow_never_judged_or_needing_several_pictures_is_not_taken(u, tmp
     monkeypatch.setattr(modeler, "best", lambda wfs, *a, **k: seen.setdefault("names", sorted(w["name"] for w in wfs)) and {"workflow": wfs[0], "score": 1, "why": ""})
     M.choose_again(_ctx(u, tmp_path, ticket, {"workflow": "3d_old"}), "3d_old")
     assert seen["names"] == ["3d_old"]
+
+
+def _img(path, boxes):
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGB", (512, 512), "white")
+    d = ImageDraw.Draw(im)
+    for b in boxes:
+        d.rectangle(b, fill="black")
+    im.save(path)
+    return str(path)
+
+
+def _multi_ctx(u, tmp_path, ticket, image):
+    ctx = _ctx(u, tmp_path, ticket, {"workflow": "3d_pixal3d_multi_views"})
+    ctx.inputs = {"image": image}
+    return ctx
+
+
+def test_a_multi_view_step_fed_one_single_picture_is_decided_again(u, tmp_path, monkeypatch):
+    """26/12 (FIG22, GLB 135): one front picture cut in 4 quarters gave a model cut in two."""
+    ticket, _ = _setup(u, monkeypatch, "Une figurine de personnage")
+    monkeypatch.setattr(M, "list_workflows", lambda: [_w("3d_pixal3d_multi_views"), _w("3d_new")])
+    figure = _img(tmp_path / "one.png", [(200, 40, 320, 470)])  # one figure crossing the middle lines
+    assert M.choose_again(_multi_ctx(u, tmp_path, ticket, figure), "3d_pixal3d_multi_views") == ("3d_new", "1.image")
+
+
+def test_a_multi_view_step_fed_a_clean_2x2_sheet_keeps_its_workflow(u, tmp_path, monkeypatch):
+    ticket, _ = _setup(u, monkeypatch, "Une figurine de personnage")
+    monkeypatch.setattr(M, "list_workflows", lambda: [_w("3d_pixal3d_multi_views"), _w("3d_new")])
+    sheet = _img(tmp_path / "sheet.png", [(90, 40, 170, 220), (340, 40, 420, 220), (90, 300, 170, 480), (340, 300, 420, 480)])
+    assert M.choose_again(_multi_ctx(u, tmp_path, ticket, sheet), "3d_pixal3d_multi_views")[1] is None

@@ -17,18 +17,101 @@
   UX.empty = (text) => `<div class="ux-empty">${esc(text)}</div>`;
   UX.head = (title, sub, actions = "") => `<div class="ux-head"><div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ""}</div><div class="ux-actions">${actions}</div></div>`;
   UX.panel = (title, body, { sub = "", actions = "", cls = "", href = "" } = {}) => `<section class="ux-panel ${cls}"><div class="ux-panel-head"><h2>${href ? `<a class="ux-panel-link" href="${esc(href)}" title="Ouvrir l'écran dédié">${esc(title)}</a>` : esc(title)}</h2>${actions || (sub ? `<span class="sub">${esc(sub)}</span>` : "")}</div>${body}</section>`;
-  UX.stat = (label, value, { sub = "", tone = "", href = "" } = {}) => `<${href ? `a href="${esc(href)}"` : "div"} class="ux-stat ${tone}"><b>${esc(value)}</b><span>${esc(label)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</${href ? "a" : "div"}>`;
+  UX.stat = (label, value, { sub = "", tone = "", href = "", scroll = "" } = {}) => `<${scroll ? `a href="#/" data-scroll="${esc(scroll)}"` : href ? `a href="${esc(href)}"` : "div"} class="ux-stat ${tone}"><b>${esc(value)}</b><span>${esc(label)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</${href || scroll ? "a" : "div"}>`;
+  // Une tuile peut renvoyer vers un panneau de la même page : on y fait défiler l'écran et on le met en évidence un instant.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("[data-scroll]");
+    if (!a) return;
+    e.preventDefault();
+    const t = document.querySelector(`#main [data-r="${a.dataset.scroll}"]`);
+    if (!t) return;
+    t.scrollIntoView({ behavior: "smooth", block: "start" });
+    t.classList.add("ux-flash");
+    setTimeout(() => t.classList.remove("ux-flash"), 1600);
+  });
+  // Bloc partagé « Comment la compléter » : étapes numérotées, étape courante mise en avant,
+  // un seul bouton principal (howto.primary), critère de validation et déblocage si bloqué.
+  UX.howtoPrimaryHtml = (primary, validation = "") => {
+    if (!primary || !primary.label) return "";
+    const kind = String(primary.kind || "link");
+    const label = esc(primary.label);
+    if (kind === "link" || kind === "open") {
+      return `<a class="hw-primary primary small" href="${esc(primary.href || "#/")}" data-howto-kind="${esc(kind)}">${label}${kind === "open" ? "" : " →"}</a>`;
+    }
+    const attrs = [
+      `data-howto-primary="${esc(kind)}"`,
+      `data-howto-label="${label}"`,
+      `data-howto-validation="${esc(validation || "")}"`,
+    ];
+    if (primary.domain_id) attrs.push(`data-howto-domain="${esc(primary.domain_id)}"`);
+    if (primary.capability) attrs.push(`data-howto-capability="${esc(primary.capability)}"`);
+    if (primary.prompt) attrs.push(`data-howto-prompt="${esc(primary.prompt)}"`);
+    return `<button type="button" class="hw-primary primary small" ${attrs.join(" ")}>${label}</button>`;
+  };
+  UX.howtoHtml = (howto, { open = false, cls = "" } = {}) => {
+    if (!howto || !Array.isArray(howto.steps) || !howto.steps.length) return "";
+    const current = Number.isInteger(howto.current_step) ? howto.current_step : -1;
+    const steps = howto.steps.map((step, index) => `<li class="hw-step${index === current ? " cur" : ""}"${index === current ? ' aria-current="step"' : ""}><span class="hw-num" aria-hidden="true">${index + 1}</span><span>${esc(step)}</span></li>`).join("");
+    const blocked = howto.blocked
+      ? `<div class="hw-blocked" role="note"><b>Bloquée :</b> ${esc(howto.blocked.reason || "")}${howto.blocked.unblock ? `<span class="hw-unblock">${esc(howto.blocked.unblock)}${howto.blocked.href ? ` <a class="ux-link" href="${esc(howto.blocked.href)}">Débloquer →</a>` : ""}</span>` : (howto.blocked.href ? ` <a class="ux-link" href="${esc(howto.blocked.href)}">Débloquer →</a>` : "")}</div>`
+      : "";
+    return `<details class="hw-block${cls ? " " + esc(cls) : ""}"${open ? " open" : ""}><summary class="hw-summary">Comment la compléter</summary><div class="hw-body"><ol class="hw-steps">${steps}</ol>${UX.howtoPrimaryHtml(howto.primary, howto.validation)}${howto.validation ? `<p class="hw-validation"><b>Validation :</b> ${esc(howto.validation)}</p>` : ""}${blocked}</div></details>`;
+  };
   UX.row = ({ icon = "", tone = "", title, sub = "", meta = "", href = "" }) => {
     const inner = `${tone ? UX.dot(tone) : icon ? `<span class="ico">${ico(icon, 16)}</span>` : ""}<span class="main"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ""}`;
     return href ? `<a class="ux-row" href="${esc(href)}">${inner}</a>` : `<div class="ux-row">${inner}</div>`;
   };
   UX.seg = (items, active) => `<nav class="ux-seg" role="tablist">${items.map((t) => `<a role="tab" aria-selected="${t.key === active}" class="${t.key === active ? "on" : ""}" href="${esc(t.href)}">${esc(t.label)}${t.n != null && t.n !== "" ? `<span class="n">${esc(t.n)}</span>` : ""}</a>`).join("")}</nav>`;
+  // 26/12 (the owner) : pastille de note (palier S à D + pourcentage du juge), oeil « visible / masquée » et plein écran des images.
+  // L'oeil réutilise la liste « masquées » des productions (/api/masquees) : une mission masquée l'est partout.
+  UX.hid = new Map();
+  UX.isHidden = (m) => (UX.hid.has(m.ticket_id) ? UX.hid.get(m.ticket_id) : !!m.hidden);
+  UX.TIERS = ["S", "A", "B", "C", "D"];
+  UX.tierOf = (m) => (m.tier && UX.TIERS.includes(m.tier) ? m.tier : "");
+  UX.badge = (m) => {
+    const t = UX.tierOf(m);
+    if (!t) return `<span class="ux-tier none" title="Pas encore jugée par le juge">–</span>`;
+    return `<span class="ux-tier t${t}" title="Note du juge : ${m.score} %${m.score_estimated ? " (estimée : l'évaluateur n'a pas chiffré)" : ""}"><b>${t}</b><i>${m.score}%</i></span>`;
+  };
   UX.media = (m) => {
     const url = esc(m.url || `/artifacts/${m.id}`);
     const thumb = m.type === "image" ? `<img loading="lazy" src="${url}" alt="">` : m.type === "video" ? `<video muted preload="metadata" src="${url}#t=0.5"></video>` : ico(m.type === "audio" ? "audio" : m.type === "glb" ? "cube" : "folder", 30);
     const kind = { image: "Image", video: "Vidéo", audio: "Audio", glb: "3D", livraison: "Livraison", projet: "Projet" }[m.type] || "Fichier";
-    return `<a class="ux-media" href="#/tickets/${esc(m.ticket_id)}" title="${esc(m.ticket_title || "")}"><span class="k">${kind}</span><div class="v">${thumb}${m.type === "glb" ? `<span class="ux-3d-btn" data-glb-url="${url}" data-glb-title="${esc((m.ticket_title || "") + " — " + (m.short_name || m.name || ""))}" title="Voir ce modèle 3D dans la visionneuse">▶ Voir en 3D</span>` : ""}</div><div class="c"><b>${esc(m.short_name || m.name)}</b><span>${esc(m.project_name || "")} · ${esc(UX.ago(m.created_at))}</span></div></a>`;
+    const hid = UX.isHidden(m);
+    return `<a class="ux-media${hid ? " is-hidden" : ""}" data-tid="${esc(m.ticket_id)}" href="#/tickets/${esc(m.ticket_id)}" title="${esc(m.ticket_title || "")}"><span class="k">${kind}</span>${UX.badge(m)}<div class="v">${thumb}${m.type === "glb" ? `<span class="ux-3d-btn" data-glb-url="${url}" data-glb-title="${esc((m.ticket_title || "") + " — " + (m.short_name || m.name || ""))}" title="Voir ce modèle 3D dans la visionneuse">▶ Voir en 3D</span>` : ""}${m.type === "image" ? `<span class="ux-full-btn" data-full-url="${url}" data-full-title="${esc((m.ticket_title || "") + " — " + (m.short_name || m.name || ""))}" title="Voir en plein écran" role="button" aria-label="Plein écran">⛶</span>` : ""}<span class="ux-eye-btn${hid ? " off" : ""}" data-eye-tid="${esc(m.ticket_id)}" role="button" title="${hid ? "Masquée : cliquer pour la voir" : "Visible : cliquer pour la masquer"}" aria-label="${hid ? "Réafficher" : "Masquer"}">${hid ? "🚫" : "👁"}</span></div><div class="c"><b>${esc(m.short_name || m.name)}</b><span>${esc(m.project_name || "")} · ${esc(UX.ago(m.created_at))}</span></div></a>`;
   };
+  UX.fullscreen = (url, title) => {
+    const box = document.createElement("div");
+    box.className = "ux-fs";
+    box.innerHTML = `<img src="${url}" alt=""><div class="ux-fs-bar"><span>${esc(title || "")}</span><button type="button" data-fs="native">Plein écran du navigateur</button><button type="button" data-fs="close">Fermer ✕</button></div>`;
+    const close = () => { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); box.remove(); document.removeEventListener("keydown", onKey, true); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-fs]");
+      if (b && b.dataset.fs === "native") { box.requestFullscreen?.().catch(() => {}); return; }
+      if (!e.target.closest(".ux-fs-bar") || (b && b.dataset.fs === "close")) close();
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(box);
+  };
+  document.addEventListener("click", async (e) => {
+    const full = e.target.closest && e.target.closest("[data-full-url]");
+    if (full) { e.preventDefault(); e.stopPropagation(); UX.fullscreen(full.dataset.fullUrl, full.dataset.fullTitle); return; }
+    const eye = e.target.closest && e.target.closest("[data-eye-tid]");
+    if (!eye) return;
+    e.preventDefault(); e.stopPropagation();
+    const tid = eye.dataset.eyeTid, hidden = !eye.classList.contains("off");
+    try {
+      await api("/api/masquees", { id: tid, hidden });
+    } catch (err) { return; }
+    UX.hid.set(tid, hidden);
+    document.querySelectorAll(`.ux-media[data-tid="${CSS.escape(tid)}"]`).forEach((a) => {
+      a.classList.toggle("is-hidden", hidden);
+      const b = a.querySelector("[data-eye-tid]");
+      if (b) { b.classList.toggle("off", hidden); b.textContent = hidden ? "🚫" : "👁"; b.title = hidden ? "Masquée : cliquer pour la voir" : "Visible : cliquer pour la masquer"; }
+    });
+    document.dispatchEvent(new CustomEvent("ux:visibility", { detail: { tid, hidden } }));
+  }, true);
   UX.ago = (iso) => {
     if (!iso) return "";
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -136,7 +219,12 @@
     for (const r of a.o.running || []) {
       const x = r.task || {}, run = r.run || {};
       const tk = (a.tickets || []).find((t) => t.id === x.ticket_id) || {};
-      out.push({ key: x.id, kind: "step", done: Number(tk.tasks_done) || 0, total: Number(tk.tasks_total) || 0, ticket_id: x.ticket_id, mission: r.ticket_title, title: titreFr(x.title), cap: x.capability, engine: run.component_id || "", since: run.started_at, media: r.media });
+      out.push({
+        key: x.id, kind: "step", done: Number(tk.tasks_done) || 0, total: Number(tk.tasks_total) || 0,
+        ticket_id: x.ticket_id, mission: r.ticket_title, title: titreFr(x.title), cap: x.capability,
+        engine: run.component_id || "", since: run.started_at, media: r.media,
+        agent_id: x.agent_id || "", agent_name: x.agent_name || "", agent_role: x.agent_role || "",
+      });
     }
     for (const c of a.o.code || []) {
       const cur = c.current;
@@ -158,7 +246,12 @@
       if (w.kind === "code") { seen.set(id, { href: `#/dev/${encodeURIComponent(w.project)}/${encodeURIComponent(id)}`, title: w.mission || id, sub: w.title || "Code", pct: null }); continue; }
       const t = byId.get(id) || {};
       const total = Number(t.tasks_total) || 0, done = Number(t.tasks_done) || 0;
-      seen.set(id, { href: `#/tickets/${encodeURIComponent(id)}`, title: String(w.mission || t.title || id).replace(/^#\s*/, ""), sub: w.title || capKind(w.cap).label, pct: total ? Math.min(99, Math.round((100 * done) / total)) : null, done, total });
+      const agentLabel = w.agent_id && w.agent_name ? (w.agent_role ? `${w.agent_name} — ${w.agent_role}` : w.agent_name) : "";
+      seen.set(id, {
+        href: `#/tickets/${encodeURIComponent(id)}`, title: String(w.mission || t.title || id).replace(/^#\s*/, ""),
+        sub: w.title || capKind(w.cap).label, agent_id: w.agent_id || "", agent_label: agentLabel,
+        pct: total ? Math.min(99, Math.round((100 * done) / total)) : null, done, total,
+      });
     }
     return [...seen.values()];
   }
@@ -168,7 +261,7 @@
     const items = stripItems(a);
     if (!items.length) { if (!el.hidden) { el.hidden = true; el.innerHTML = ""; } return; }
     const shown = items.slice(0, 4), more = items.length - shown.length;
-    const html = `<span class="ps-label"><span class="ps-dot"></span>En production</span>` + shown.map((i) => `<a class="ps-item" href="${esc(i.href)}" title="${esc(i.title + " — " + i.sub)}"><span class="ps-t">${esc(i.title)}</span><span class="ps-s">${esc(i.sub)}</span><span class="ps-bar${i.pct == null ? " ps-ind" : ""}"><i style="width:${i.pct == null ? 40 : i.pct}%"></i></span><span class="ps-p">${i.pct == null ? "…" : i.pct + " %"}</span></a>`).join("") + (more > 0 ? `<a class="ps-more" href="#/agents">+${more}</a>` : "");
+    const html = `<span class="ps-label"><span class="ps-dot"></span>En production</span>` + shown.map((i) => `<div class="ps-item" title="${esc(i.title + " — " + (i.agent_label ? i.agent_label + " · " : "") + i.sub)}"><a class="ps-t" href="${esc(i.href)}">${esc(i.title)}</a>${i.agent_id && i.agent_label ? `<a class="ps-s" href="#/agents/${encodeURIComponent(i.agent_id)}">${esc(i.agent_label)}</a>` : ""}<span class="ps-s">${esc(i.sub)}</span><span class="ps-bar${i.pct == null ? " ps-ind" : ""}"><i style="width:${i.pct == null ? 40 : i.pct}%"></i></span><span class="ps-p">${i.pct == null ? "…" : i.pct + " %"}</span></div>`).join("") + (more > 0 ? `<a class="ps-more" href="#/agents">+${more}</a>` : "");
     if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
     el.hidden = false;
   }
@@ -260,6 +353,7 @@
     return `<a class="ux-agent" href="${href}">
       <span class="av">${ico(k.icon, 20)}</span>
       <span><div class="t">${esc(w.mission || "Mission")}</div>
+        ${w.agent_id && w.agent_name ? `<div class="s"><b>Agent :</b> ${esc(w.agent_role ? `${w.agent_name} — ${w.agent_role}` : w.agent_name)}</div>` : ""}
         <div class="s"><b>Étape en cours :</b> ${esc(w.title)}</div>
         <div class="s" style="color:var(--text-off)">Spécialité : ${esc(k.label)}${w.engine ? ` · outil : ${esc(engineFr(w.engine))}` : ""}</div>
         ${pct != null ? `<div class="ux-bar" style="margin-top:8px"><i style="width:${pct}%"></i></div><div class="s" style="font-size:12px;margin-top:3px">${m.etape ? esc(m.etape) + " · " : ""}image ${m.fait || 0} sur ${m.total}</div>` : ""}
@@ -355,9 +449,9 @@
     // Accueil = Quartier général : une vue d'ensemble bâtie sur les mêmes faits que Parcours,
     // l'équipe et les missions. Les autres panneaux détaillés restent sur leurs espaces dédiés.
     const root = UX.mount("accueil", () => `${UX.region("head")}
-      <div class="ux-stack">${UX.region("parcours")}${UX.region("compose")}${UX.region("kpis")}${UX.region("results")}${UX.region("quartier")}
+      <div class="ux-stack">${UX.region("parcours")}${UX.region("compose")}${UX.region("kpis")}${UX.region("quartier")}
         <div class="ux-cols"><div class="ux-stack">${UX.region("attention")}${UX.region("working")}</div>
-        <div class="ux-stack">${UX.region("projets")}${UX.region("missions")}${UX.region("resources")}${UX.region("events")}</div></div></div>`);
+        <div class="ux-stack">${UX.region("projets")}${UX.region("missions")}${UX.region("resources")}${UX.region("events")}</div></div>${UX.region("results")}</div>`);
     const [a, par, team, prod, jr] = await Promise.all([D.activity(), D.parcours(), softApi("/api/equipe"), D.products(8), D.journal(10)]);
     paintBadges(a);
     const w = workers(a), o = a.o;
@@ -378,12 +472,13 @@
       UX.fill(root, "compose", `${UX.composerHtml({ id: "home", placeholder: "Lancer une mission : décris ce que l'usine doit produire…", projects: UX.projectsOf(a), line: "" })}`);
       UX.wireComposer(root, "home", { onDone: () => { cache.act = null; render(); } });
     }
+    try { window.UsineParcours?.applyPendingPrefill?.(); } catch (e) { /* préremplissage facultatif */ }
     const gpu = o.gpu_state || {};
     const gpuTxt = (GPU_STATE_FR[gpu.state] || [, "—"])[1];
     UX.fill(root, "kpis", `<div class="ux-kpis">${[
       UX.stat("Missions actives", run.length + ask.length, { tone: run.length ? "live" : "", sub: `${new Set(w.map((x) => x.ticket_id)).size} avec une étape en cours · ${Math.max(0, run.length - new Set(w.map((x) => x.ticket_id)).size)} en file${ask.length ? ` · ${ask.length} à décider` : ""}`, href: "#/missions" }),
       UX.stat("Agents au travail", w.length, { tone: w.length ? "live" : "", sub: w.length ? "étapes en cours de fabrication" : "aucune étape en cours", href: "#/agents" }),
-      UX.stat("À traiter par toi", att.n, { tone: att.n ? "hot" : "good", sub: att.n ? "" : "rien ne t'attend", href: att.n ? "#/talk?tab=decider" : "" }),
+      UX.stat("À traiter par toi", att.n, { tone: att.n ? "hot" : "good", sub: att.n ? "voir ce qui attend" : "rien ne t'attend", scroll: att.n ? "attention" : "" }),
       UX.stat("Carte graphique", gpuTxt, { sub: (o.gpu && o.gpu.card && o.gpu.card.total_mb) ? `${go(o.gpu.card.used_mb || 0)} / ${go(o.gpu.card.total_mb)}` : "", href: "#/ressources" }),
     ].join("")}</div>`);
     UX.fill(root, "attention", att.n ? UX.panel("Demande ton intervention", att.html, { sub: `${att.n}` }) : "");
@@ -486,7 +581,7 @@
       } else {
         const d = await softApi("/api/agent-profiles");
         const ps = (d && d.profiles) || [];
-        UX.fill(root, "body", UX.panel("Équipe d'agents", ps.length ? `<div class="ux-list">${ps.map((p) => UX.row({ icon: "agents", title: (p.profession && p.profession.title) || p.agent_id, sub: `${(p.profession && p.profession.mandate) || ""}`.slice(0, 120), meta: `${(p.methods || []).length} méthodes · ${(p.missions || []).length} missions`, href: `#/agents/${encodeURIComponent(p.agent_id)}` })).join("")}</div>` : UX.empty("Aucune fiche d'agent."), { sub: `${ps.length}` }));
+        UX.fill(root, "body", UX.panel("Équipe d'agents", ps.length ? `<div class="ux-list">${ps.map((p) => UX.row({ icon: "agents", title: p.agent_name ? `${p.agent_name} — ${p.agent_role || ""}` : ((p.profession && p.profession.title) || p.agent_id), sub: `${(p.profession && p.profession.mandate) || ""}`.slice(0, 120), meta: `${(p.methods || []).length} méthodes · ${(p.missions || []).length} missions`, href: `#/agents/${encodeURIComponent(p.agent_id)}` })).join("")}</div>` : UX.empty("Aucune fiche d'agent."), { sub: `${ps.length}` }));
       }
     } else if (cur === "relations") {
       const team = await softApi("/api/equipe");

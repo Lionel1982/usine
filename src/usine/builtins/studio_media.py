@@ -547,6 +547,30 @@ def _figure_request(ctx: RunContext) -> str:
     return str(ctx.inputs.get("request") or ctx.task.title or "")
 
 
+def _sheet_from_views(ctx: RunContext, cf: Any, prog: Any, names: list[Any], fast: bool, lora_source: str) -> tuple[list[Path], dict[str, Any]]:
+    """The 2x2 turnaround sheet made of FOUR pictures (front, back, left, right), each drawn from the same reference and composed
+    here: an exact grid, and four different views (a view that equals another is drawn once more). Returns (the sheet, its check)."""
+    made: dict[str, Path] = {}
+    redrawn: list[str] = []
+    for view, _desc in SI.SHEET_VIEWS:
+        for attempt in (1, 2):
+            g = C.qwen_graph(SI.view_prompt("3D character turnaround view", view), C.seed(), 4 if fast else 40,
+                             f"usine/{ctx.task.ticket_id}_v_{view}", "portrait", names)
+            g = _image_loras(ctx, g, lora_source)
+            files = [f for f in cf.outputs(cf.run(g, _left(ctx), prog.tick)) if f.suffix.lower() == ".png"]
+            if not files:
+                raise AdapterError(f"no picture for the {view} view")
+            others = [made[o] for o in ("front", "back", "left") if o in made and not (view == "right" and o in ("front", "left"))]
+            if attempt == 1 and view != "front" and any(SI.views_alike(files[0], o) for o in others):
+                redrawn.append(view)
+                continue
+            made[view] = files[0]
+            break
+    out = ctx.workdir / f"{ctx.task.ticket_id}_turnaround_sheet.png"
+    SI.compose_sheet(made, out)
+    return [out], {"composed_from_views": list(made), "redrawn_views": redrawn, "sheet_problems": SI.sheet_problems(out)}
+
+
 def image(ctx: RunContext) -> Result:
     count = max(1, min(int(ctx.params.get("count", 1)), 6))
     fast = ctx.params.get("quality", "qualite") != "qualite"
@@ -600,10 +624,22 @@ def image(ctx: RunContext) -> Result:
                 g = _image_loras(ctx, g, lora_source or _prompt_text(ctx))
                 return [f for f in cf.outputs(cf.run(g, _left(ctx), prog.tick)) if f.suffix.lower() == ".png"]
 
-            files = _run()
+            files = None
+            if count == 1 and SI.sheet_guard_on(ctx) and names:
+                # 26/12 (the owner) : la planche est COMPOSEE de quatre images (face, dos, gauche, droite), une vue par image, comme Studio creation
+                try:
+                    files, sheet_check = _sheet_from_views(ctx, cf, prog, names, fast, lora_source or _prompt_text(ctx))
+                except TransientError:
+                    raise
+                except Exception as e:  # noqa: BLE001 - the one-picture sheet below is the fallback
+                    ctx.log(f"sheet from four views failed ({e!r}): the sheet is drawn in one picture")
+                    files = None
+            sheet_done = files is not None
+            if files is None:
+                files = _run()
             if count == 1 and SI.figure_guard_on(ctx, _figure_request(ctx)):  # 24/12: one figure, large (no turnaround sheet to the 3D)
                 files, figure_check = SI.figure_guard(ctx, files, _run)
-            if count == 1 and SI.sheet_guard_on(ctx):  # 26/12: the 4-view sheet is a real 2x2 grid before it goes to the multi-view 3D
+            if count == 1 and not sheet_done and SI.sheet_guard_on(ctx):  # 26/12: the 4-view sheet is a real 2x2 grid before it goes to the multi-view 3D
                 files, sheet_check = SI.sheet_guard(ctx, files, _run)
             if count == 1 and SI.enabled(ctx, _figure_request(ctx)):  # 24/12: the starting picture of a figure is looked at before the 3D
                 files, start_check = SI.gate(ctx, files, _run, _figure_request(ctx))
@@ -783,6 +819,43 @@ def _upstream_images(ctx: RunContext) -> list[Any]:
     return []
 
 
+def _single_figure(ctx: RunContext, p: Path, workflow_name: str) -> Path:
+    """Last guard before ANY 3D generation (26/12, FIG25: a row of four figures went to a one-picture workflow, which modelled the
+    four of them in one GLB). A picture with several figures never enters a workflow as it is: unless it is a clean 2x2 four-view
+    sheet going to a multi-view workflow, the front figure (the first, on the left) is cut out and goes alone. Never blocks."""
+    try:
+        from .. import start_image as _si
+
+        if p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            return p
+        multi = "multi_view" in workflow_name.lower() or "multiview" in workflow_name.lower()
+        if multi and not _si.sheet_problems(p):
+            return p
+        bands = _si.figure_bands(p)
+        if len(bands) < 2:
+            return p
+        out = _si.crop_band(p, min(bands, key=lambda b: b[0]), Path(ctx.workdir) / f"{p.stem}_one_figure.png")
+        ctx.log(f"workflow {workflow_name}: the picture shows {len(bands)} figures; the first one goes alone to the 3D")
+        return out
+    except Exception as e:  # noqa: BLE001 - a picture that cannot be read goes as it is
+        ctx.log(f"single figure check skipped ({e!r})")
+        return p
+
+
+def _input_is_sheet(ctx: RunContext) -> bool:
+    """True when the picture given to a multi-view step is a clean 2x2 four-view sheet (read from the pixels). An unreadable
+    or missing picture counts as a sheet: the planned choice is kept when nothing can be checked."""
+    try:
+        from .. import start_image as SI
+
+        files = [p for p in (_local_file(ctx, v) for v in _as_list(ctx.inputs.get("image")) + _as_list(ctx.inputs.get("images"))) if p]
+        if len(files) != 1:
+            return True  # several pictures (front + back...) : deliberate multi-view
+        return not SI.sheet_problems(files[0])
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def choose_again(ctx: RunContext, name: str) -> tuple[str, str | None]:
     """25/12 (GLB 108): a 3D step planned a day earlier kept the workflow chosen THEN (Hunyuan, shape only, grey, melted hands) while
     the journal now ranks another one first. The step chooses again when it is about to run, with what the factory knows now,
@@ -794,7 +867,11 @@ def choose_again(ctx: RunContext, name: str) -> tuple[str, str | None]:
         return name, None
     # 25/12 : un workflow MULTI-VUES (planche turnaround ou face+dos) est un choix delibere de la ligne model-3d : il ne se
     # remplace pas par le "meilleur" workflow mono-image du journal (3d_pixal3d_multi_views -> trellis2 image_to_model).
-    if "multi_view" in name.lower() or "multiview" in name.lower():
+    # 26/12 (FIG22 « Umbrella Girl », GLB 135, coupe en deux) : un plan date du matin gardait 3d_pixal3d_multi_views alors que son
+    # entree etait UNE image de face (pas une planche) : le workflow la decoupe en 4 quarts, chaque « vue » n'est qu'un morceau.
+    # Le choix multi-vues n'est garde que si l'image donnee est reellement une planche 2x2 propre ; sinon il est re-decide.
+    multi_view = "multi_view" in name.lower() or "multiview" in name.lower()
+    if multi_view and _input_is_sheet(ctx):
         return name, None
     try:
         from .. import modeler, skills
@@ -813,7 +890,7 @@ def choose_again(ctx: RunContext, name: str) -> tuple[str, str | None]:
         # only a workflow that takes ONE picture and that the journal has already judged: a new one (the multi-views one, 25/12)
         # is tried by the night exploration, not by a production step that was planned with another
         judged = {r.get("workflow") for r in rows}
-        wfs = [w for w in wfs if w["name"] == name or (w["name"] in judged and sum(1 for f in w.get("fields") or [] if f.get("node") == "LoadImage") == 1
+        wfs = [w for w in wfs if (w["name"] == name and not multi_view) or (w["name"] in judged and sum(1 for f in w.get("fields") or [] if f.get("node") == "LoadImage") == 1
               and not (w.get("profile") or {}).get("needs_several_views"))]
         pick = modeler.best(wfs, text, True, rows, exclude=tried)
         if not pick or pick["workflow"]["name"] == name:
@@ -854,6 +931,8 @@ def workflow(ctx: RunContext) -> Result:
 
         def to_input(v: Any, square: bool = False) -> Any:
             p = _local_file(ctx, v)
+            if p:
+                p = _single_figure(ctx, Path(p), name)
             if p and geometry_only:
                 try:
                     p = _bridge.prepare_for_generator(Path(p), Path(ctx.workdir) / "prepared")

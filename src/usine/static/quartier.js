@@ -46,7 +46,7 @@
       <a class="qg-summary" href="#/agents?tab=equipe">
         <span class="qg-summary-k">AGENTS</span>
         <div class="qg-summary-value">${esc(s.agent_count || 0)} <small>agents</small></div>
-        <div class="qg-summary-label">${esc(s.active || 0)} actif(s) · ${esc(s.available || 0)} disponible(s) · ${esc(s.underused || 0)} sous-utilisé(s)</div>
+        <div class="qg-summary-label">${esc(s.active || 0)} au travail · ${esc(s.waiting || 0)} en attente · ${esc(s.available || 0)} disponible(s) · ${esc(s.underused || 0)} sous-utilisé(s)</div>
         <div class="qg-progress"><i style="width:${agentPct}%"></i></div>
         <div class="qg-summary-note">${esc(noteAgents)}</div>
       </a>
@@ -65,11 +65,13 @@
     const next = level.next;
     const avatar = typeof crewAvatar === "function" ? crewAvatar(agent, 94) : "";
     const statusTone = agent.team_status || "disponible";
-    const state = agent.current_mission ? "En mission" : (agent.state_label || "Disponible");
-    const role = (agent.specialties || [])[0] || agent.role || "";
-    return `<a class="qg-agent qg-status-${esc(statusTone)}" href="#/agents/${encodeURIComponent(agent.agent_id)}" title="${esc(agent.name + " — " + state)}">
+    const working = agent.team_status === "actif" && agent.current_mission;
+    const state = working ? "Au travail : " + (agent.current_mission.task_title || "") : agent.next_mission ? "En attente : " + (agent.next_mission.title || "") : (agent.state_label || "Disponible");
+    const name = agent.agent_name || agent.name;
+    const role = agent.agent_role || (agent.specialties || [])[0] || agent.role || "";
+    return `<a class="qg-agent qg-status-${esc(statusTone)}${working ? " is-working" : ""}" href="#/agents/${encodeURIComponent(agent.agent_id)}" title="${esc((name && role ? `${name} — ${role}` : name) + " — " + state)}">
       <div class="qg-agent-portrait">${avatar}</div>
-      <div class="qg-agent-name">${esc(agent.name)}</div>
+      <div class="qg-agent-name">${esc(name)}</div>
       <div class="qg-agent-role">${esc(role)}</div>
       <div class="qg-agent-level"><span>Niv. ${esc(level.number || 1)}</span><div class="qg-agent-bar"><i style="width:${next ? next.percent : 100}%"></i></div></div>
       <div class="qg-agent-state"><i></i>${esc(state)}</div>
@@ -108,7 +110,8 @@
     }).join("");
     const nodes = agents.map((agent, i) => {
       const [x, y] = pos[i];
-      return `<g class="qg-node" transform="translate(${x} ${y})"><circle r="17"/><text class="qg-node-ini" y="4" text-anchor="middle">${esc(initials(agent.name))}</text><text class="qg-node-name" y="31" text-anchor="middle">${esc(short(agent.name, 19))}</text></g>`;
+      const name = agent.agent_name || agent.name;
+      return `<g class="qg-node" transform="translate(${x} ${y})"><circle r="17"/><text class="qg-node-ini" y="4" text-anchor="middle">${esc(initials(name))}</text><text class="qg-node-name" y="31" text-anchor="middle">${esc(short(name, 19))}</text></g>`;
     }).join("");
     return `<svg class="qg-network-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Réseau des collaborations entre agents">${edges}${nodes}</svg>`;
   }
@@ -133,7 +136,7 @@
     const gm = t.game_master || {};
     const recs = (gm.recommendations || []).slice(0, 2);
     const body = recs.length
-      ? `<p class="qg-advisor-summary">${esc(gm.summary || "")}</p><ul class="qg-advice">${recs.map((rec) => `<li><a href="#/agents/${encodeURIComponent(rec.agent_id)}"><b>${esc(rec.agent_name)}</b></a> — ${esc(rec.title)}</li>`).join("")}</ul>`
+      ? `<p class="qg-advisor-summary">${esc(gm.summary || "")}</p><ul class="qg-advice">${recs.map((rec) => `<li><a href="#/agents/${encodeURIComponent(rec.agent_id)}"><b>${esc(rec.agent_role ? `${rec.agent_name} — ${rec.agent_role}` : rec.agent_name)}</b></a> — ${esc(rec.title)}</li>`).join("")}</ul>`
       : `<div class="qg-empty">Aucune recommandation prioritaire pour l’instant.</div>`;
     return `<section class="qg-panel qg-advisor"><div class="qg-panel-head"><h2>Conseiller de développement</h2></div>${body}<a class="ux-link qg-panel-link" href="#/agents?tab=equipe">Voir le plan →</a></section>`;
   }
@@ -152,8 +155,9 @@
     const done = (current.steps || []).filter((step) => step.state === "fait").length;
     const total = (current.steps || []).length;
     const user = (p.progress || {}).user || {};
+    const howto = window.UX && window.UX.howtoHtml ? window.UX.howtoHtml(current.howto, { open: true }) : "";
     return `<section class="qg-panel qg-mission"><div class="qg-panel-head"><h2>Mission principale</h2><span class="qg-mission-kicker">Votre parcours · ${esc(user.chapters_done ?? done)}/${esc(user.chapters_total ?? chapters.length)} chapitres</span></div>
-      <div class="qg-mission-grid"><div><div class="qg-mission-title">Étape ${esc(current.number || 1)} : ${esc(current.title)}</div><p>${esc(current.objective || "")}</p><div class="qg-mission-progress"><div class="qg-progress"><i style="width:${pct(done, total)}%"></i></div><span>${esc(done)} / ${esc(total)}</span></div><a class="ux-link" href="#/parcours">Voir les détails →</a></div><ol class="qg-steps">${steps}</ol></div></section>`;
+      <div class="qg-mission-grid"><div><div class="qg-mission-title">Étape ${esc(current.number || 1)} : ${esc(current.title)}</div><p>${esc(current.objective || "")}</p><div class="qg-mission-progress"><div class="qg-progress"><i style="width:${pct(done, total)}%"></i></div><span>${esc(done)} / ${esc(total)}</span></div><a class="ux-link" href="#/parcours">Voir les détails →</a></div><ol class="qg-steps">${steps}</ol></div>${howto}</section>`;
   }
 
   function questsPanel(p) {
@@ -179,6 +183,16 @@
       </div>
     </div>`;
   }
+
+  // 26/12: the whole Mission principale card opens the full mission (Atelier). Links, buttons and the howto
+  // summary keep their own action. Text selection does not navigate.
+  document.addEventListener("click", (ev) => {
+    if (ev.defaultPrevented) return;
+    const card = ev.target.closest && ev.target.closest(".qg-mission");
+    if (!card || (ev.target.closest && ev.target.closest("a, button, summary, input, select, textarea, label"))) return;
+    if (window.getSelection && String(window.getSelection()).trim()) return;
+    location.hash = "#/parcours";
+  });
 
   window.UsineQuartier = { html };
 })();

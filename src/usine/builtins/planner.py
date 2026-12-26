@@ -10,13 +10,29 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import re
+import time
 import tomllib
 from importlib import resources as pkg_resources
 from pathlib import Path
 from typing import Any
 
-from .. import agent_profiles, formation, modeler, patterns, plan_ledger, plan_memory, planning, product, skills, staffing, structure
+from .. import (
+    agent_profiles,
+    agent_roster,
+    formation,
+    modeler,
+    patterns,
+    plan_ledger,
+    plan_memory,
+    planning,
+    product,
+    skills,
+    staffing,
+    structure,
+    team_selection,
+)
 from ..adapters.base import AdapterError, PlanTooLargeError, Question, Result, RunContext
 from ..contracts import Artifact, Project, new_id
 from . import plan_check
@@ -106,6 +122,8 @@ SYSTEM = (
     "checks and correction tasks when the catalogue provides them. Write the title, spec, acceptance criteria and "
     "unknowns in the language of the request."
 )
+
+_TEAM_SELECTION_LOG = logging.getLogger("usine.team_selection")
 
 
 def load_recipes(settings: Any = None) -> dict[str, dict[str, Any]]:
@@ -918,7 +936,6 @@ def _apply_templates(ctx: RunContext, tasks: list[dict[str, Any]], request: str,
     """workflow.templates (default off): enforce templates.apply_template on a plan that has
     implementation steps. Returns (tasks, corrections). On a template error, or when a correction would
     drop a task whose outputs another task reads, the plan is kept unchanged and the reason logged."""
-    import logging
 
     from .. import templates as tpl
 
@@ -1419,6 +1436,13 @@ def plan(ctx: RunContext) -> Result:
     forced_profession_id = str(run_params.get("profession_id") or task_params.get("profession_id") or "")
     agent_id = forced_agent_id
     agent_home = getattr(ctx.settings, "home", None)
+    if agent_home:
+        try:  # a agents: une fiche par métier réellement présent dans le registre (jamais bloquant)
+            agent_roster.ensure_roster(agent_home, getattr(ctx, "registry", None))
+        except Exception:
+            import logging
+
+            logging.getLogger("usine.agent_roster").warning("roster sync failed; plan continues", exc_info=True)
     if not agent_id and forced_profession_id and agent_home:
         try:
             agent_id = agent_profiles.resolve_agent(agent_home, profession_id=forced_profession_id)
@@ -1428,8 +1452,14 @@ def plan(ctx: RunContext) -> Result:
     recommended_agent_id = ""
     if not agent_id and not forced_profession_id and agent_home:
         try:
-            recommendation = agent_profiles.recommend_agent(agent_home, request, limit=3)
-            if recommendation and int(recommendation[0].get("score") or 0) >= 2:
+            recommendation = agent_profiles.recommend_agent(
+                agent_home, request, limit=3, store=getattr(ctx.artifacts, "store", None),
+            )
+            existing_profiles = agent_profiles.list_profiles(agent_home)
+            # Ne pousse une fiche recommandée que lorsqu'elle est la seule fiche
+            # disponible. Avec plusieurs rôles, le staffing attribue chaque
+            # capacité au rôle qui la porte (staffing.assign_agents).
+            if len(existing_profiles) <= 1 and recommendation and int(recommendation[0].get("score") or 0) >= 2:
                 agent_id = str(recommendation[0].get("agent_id") or "")
                 recommended_agent_id = agent_id
                 prompt += ("\nAgent recommandé par les règles de métier : " + agent_id
@@ -1453,7 +1483,8 @@ def plan(ctx: RunContext) -> Result:
             "capabilities it covers. Use only agent_id values from the list when assigning a role. If several agents share the same "
             "profession and none is explicitly designated, leave that role's agent_id empty and name the candidates in `ambiguities`; "
             "never silently pick one. If no profile covers a role, keep the role with agent_id empty. Capabilities absent from the "
-            "catalogue go to `missing_capabilities`; they must not be hidden or turned into invented tasks.\n"
+            "catalogue go to `missing_capabilities`; they must not be hidden or turned into invented tasks. When the plan uses "
+            "several professions, assign each capability to its own role instead of putting every task on one single profile.\n"
         )
     if agent_id and agent_home:
         training = bool(run_params.get("agent_training") or task_params.get("agent_training"))
@@ -1516,6 +1547,8 @@ def plan(ctx: RunContext) -> Result:
         prior = store_.meta_get(f"pattern.ticket.{ctx.task.ticket_id}", {}) or {}
         prior_pattern = str(prior.get("pattern") or "")
         explicit_pattern = str(ctx.params.get("pattern") or "")
+        selection_scores: dict[str, Any] = {}
+        selection_team: list[dict[str, Any]] = []
         if explicit_pattern in patterns.PATTERNS:
             pattern, why = explicit_pattern, "choix explicite"
         elif ctx.params.get("replan") and str(ctx.params.get("alternate_pattern") or "") in patterns.PATTERNS:
@@ -1525,8 +1558,68 @@ def plan(ctx: RunContext) -> Result:
             pattern, why = prior_pattern, str(prior.get("why") or "pattern déjà choisi pour ce ticket")
         else:
             pattern, why = patterns.choose(request), "règles déterministes sur la demande"
+            selection_home = getattr(ctx.settings, "home", None)
+            mode = team_selection.selection_mode(selection_home)
+            applied_pattern = pattern
+            registry_ = getattr(ctx, "registry", None)
+            ticket_id_ = ctx.task.ticket_id
+
+            def _choose():
+                started = time.perf_counter()
+                selection = team_selection.choose_team(
+                    request, registry=registry_, home=selection_home, store=store_,
+                )
+                return selection, round((time.perf_counter() - started) * 1000, 1)
+
+            def _observe() -> None:
+                try:  # jamais bloquant : une erreur est journalisée et le choix actuel est conservé
+                    selection, elapsed_ms = _choose()
+                    from ..events import EventBus as _ObservedBus
+
+                    _ObservedBus(store_).emit(
+                        "team.selection.observed",
+                        f"équipe recommandée (observation) : {selection['pattern']} ; appliquée : {applied_pattern}",
+                        ticket_id=ticket_id_,
+                        data={
+                            "mode": "observe",
+                            "applied_pattern": applied_pattern,
+                            "recommended_pattern": selection["pattern"],
+                            "same": selection["pattern"] == applied_pattern,
+                            "difficulty": selection.get("difficulty"),
+                            "scores": selection.get("scores") or {},
+                            "team": selection.get("team") or [],
+                            "gaps": selection.get("gaps") or [],
+                            "why": str(selection.get("why") or ""),
+                            "fallback": bool(selection.get("fallback")),
+                            "compute_ms": elapsed_ms,
+                        },
+                    )
+                except Exception:
+                    _TEAM_SELECTION_LOG.warning(
+                        "sélection d'équipe indisponible ; le choix actuel est conservé", exc_info=True)
+
+            if mode == "active":
+                try:
+                    selection, _elapsed = _choose()
+                    pattern = selection["pattern"]
+                    why = str(selection.get("why") or why)
+                    selection_scores = selection.get("scores") or {}
+                    selection_team = selection.get("team") or []
+                except Exception:
+                    logging.getLogger("usine.team_selection").warning(
+                        "sélection d'équipe indisponible ; le choix actuel est conservé", exc_info=True)
+            elif mode == "observe":
+                if team_selection.BACKGROUND_OBSERVATION:
+                    import threading
+
+                    threading.Thread(target=_observe, name="team-observe", daemon=True).start()
+                else:
+                    _observe()
         if pattern != prior_pattern:
-            patterns.record(store_, ctx.task.ticket_id, pattern, why)
+            patterns.record(
+                store_, ctx.task.ticket_id, pattern, why,
+                scores=selection_scores, team=selection_team,
+            )
         shape = patterns.graph_summary(pattern)
         prompt += (
             f"\nORCHESTRATION PATTERN: {pattern} — {patterns.PATTERNS[pattern]['summary']}\n"
@@ -1872,13 +1965,30 @@ def plan(ctx: RunContext) -> Result:
         except Exception:
             pass
         task_capabilities = [str(t.get("capability") or "") for t in tasks]
+        raw_staffing = ans.get("staffing")
+        roster_raw = None
+        if agent_home and not forced_agent_id and not forced_profession_id:
+            try:
+                roster_raw = agent_roster.staffing_proposal(agent_home, getattr(ctx, "registry", None), task_capabilities)
+            except Exception:
+                roster_raw = None
+        effective_staffing = raw_staffing
+        if roster_raw:
+            raw_dict = raw_staffing if isinstance(raw_staffing, dict) else {}
+            raw_complementary = raw_dict.get("complementary_professions") or raw_dict.get("complementary") or []
+            roster_roles = 1 + len(roster_raw.get("complementary_professions") or [])
+            if not raw_dict or (not raw_complementary and roster_roles >= 2):
+                effective_staffing = dict(roster_raw)
+                for key in ("required_capabilities", "missing_capabilities", "rationale"):
+                    if raw_dict.get(key):
+                        effective_staffing[key] = raw_dict[key]
         staffing_args = {
             "home": agent_home, "request": request, "catalogue": ctx.catalogue,
             "task_capabilities": task_capabilities, "explicit_agent_id": forced_agent_id,
             "explicit_profession_id": forced_profession_id, "recommended_agent_id": recommended_agent_id,
         }
         try:
-            staffing_decision = staffing.normalise_decision(ans.get("staffing"), **staffing_args)
+            staffing_decision = staffing.normalise_decision(effective_staffing, **staffing_args)
         except Exception:
             import logging
 
@@ -1890,7 +2000,7 @@ def plan(ctx: RunContext) -> Result:
                 formed_agents = formation.form_missing_agents(
                     agent_home, staffing_decision, request, ticket_id=str(ctx.task.ticket_id or ""))
                 if formed_agents:
-                    staffing_decision = staffing.normalise_decision(ans.get("staffing"), **staffing_args)
+                    staffing_decision = staffing.normalise_decision(effective_staffing, **staffing_args)
             except Exception:
                 import logging
 

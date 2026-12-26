@@ -41,7 +41,7 @@ def build(settings: Settings) -> Usine:
     pause.set_global_home(settings.home)  # 19/12: this process obeys the factory's global pause file
     store = Store(settings.db_path)
     bus = EventBus(store)
-    engine = Engine(store, bus)
+    engine = Engine(store, bus, home=settings.home)
     vram = settings.resources.gpu_vram_mb
     resources = ResourceManager(detect_gpu_vram_mb() if vram is None else vram, settings.resources.cpu_slots)
     registry = Registry(store, resources)

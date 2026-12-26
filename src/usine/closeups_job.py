@@ -10,7 +10,9 @@ import sys
 import bpy
 from mathutils import Vector
 
-src, out = sys.argv[sys.argv.index("--") + 1:][:2]
+_args = sys.argv[sys.argv.index("--") + 1:]
+src, out = _args[:2]
+clay = "clay" in _args[2:]  # 26/12 : version « argile » (gris uni) pour juger la FORME sans la peinture
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src)
 sc = bpy.context.scene
@@ -27,7 +29,9 @@ sc.camera = co
 sc.render.engine = "BLENDER_WORKBENCH"
 sc.render.resolution_x = sc.render.resolution_y = 360
 sc.display.shading.light = "STUDIO"
-sc.display.shading.color_type = "TEXTURE"
+sc.display.shading.color_type = "SINGLE" if clay else "TEXTURE"
+if clay:
+    sc.display.shading.single_color = (0.78, 0.78, 0.78)
 sc.view_settings.view_transform = "Standard"
 sc.world = bpy.data.worlds.new("w")
 sc.world.color = (0.93, 0.93, 0.94)
