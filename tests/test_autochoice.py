@@ -49,3 +49,30 @@ def test_model_for_uses_the_automatic_choice(tmp_path, monkeypatch):
     assert llm.model_for(ctx, "judge") == "small" and "choix automatique" in logs[0]
     ctx.params = {"model": "big"}
     assert llm.model_for(ctx, "judge") == "big"
+
+
+def test_vision_judge_calls_do_not_make_a_model_the_planner_winner(tmp_path):
+    """26/12: judge/expert image calls were logged 'planner ...' with profil=vision; autochoice made qwen3-vl the planner."""
+    rows = calls("planner", "gemma", 8, 2) + [
+        {"qui": "planner Verdict du juge", "modele": "qwen3-vl:8b-instruct", "profil": "vision", "ok": True, "secondes": 4}
+    ] * 20
+    log(tmp_path, rows)
+    st = autochoice.call_stats(tmp_path / "logs" / "llm_calls.jsonl", "planner")
+    assert "qwen3-vl:8b-instruct" not in st and st["gemma"][0] == 10
+    assert autochoice.pick(tmp_path, "planner", "gemma", {"gemma", "qwen3-vl:8b-instruct"}) is None
+
+
+def test_the_configured_vision_model_is_never_auto_selected_for_planner(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from usine.builtins import llm
+
+    monkeypatch.setattr(autochoice, "installed", lambda url: {"gemma", "qwen3-vl:8b-instruct"})
+    monkeypatch.setattr(autochoice, "pick", lambda *a, **k: ("qwen3-vl:8b-instruct", "faux choix vision"))
+    logs = []
+    s = SimpleNamespace(models={"planner": "gemma", "vision": "qwen3-vl:8b-instruct"}, home=tmp_path, db_path=tmp_path / "x.db",
+                        ollama=SimpleNamespace(url="http://x"),
+                        llm=SimpleNamespace(sequences={}, routing=True, routing_min_attempts=8, routing_margin=0.15))
+    ctx = SimpleNamespace(params={}, inputs={}, settings=s, log=logs.append)
+    assert llm.model_for(ctx, "planner") == "gemma"
+    assert any("modèle vision" in x for x in logs)

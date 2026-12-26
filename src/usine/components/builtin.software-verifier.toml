@@ -6,6 +6,7 @@ description = "Runs the program like the user will, on the real input, and check
 name = "software.verify"
 description = "Run a program on real input and check the produced result"
 quality = 0.9
+dependencies = ["software.test"]
 inputs = { type = "object", required = ["command"], properties = { command = { type = "array", items = { type = "string" }, description = "placeholders: {python} {project} {out} and any input name ending in \"file\"" } } }
 [execution]
 adapter = "python"

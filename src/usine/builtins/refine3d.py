@@ -19,13 +19,14 @@ from .. import modeler
 from ..adapters.base import AdapterError, Result, RunContext
 from .render3d import _glb_resolution
 
-ALL_OPS = ("fragments", "normals", "holes", "smooth", "proportions", "ground")
+ALL_OPS = ("fragments", "normals", "holes", "smooth", "chin", "proportions", "ground")
 
 # What the judge's words (French or English) say a repair can fix; the file itself is read as well (see ops_for).
 _WORDS = {
     "fragments": re.compile(r"fragment|flottant|floating|stray|d[ée]tach|copie|copies|several (?:separate )?(?:objects|models)|plusieurs objets|dupli|parasite", re.I),
     "normals": re.compile(r"normal|invers|inside.?out|noir|dark patches|shading|ombrage", re.I),
     "holes": re.compile(r"\btrou|\bhole|ouvert|open mesh|non.?manifold|manquant dans le maillage", re.I),
+    "chin": re.compile(r"dark chin|sous le menton|under the chin|menton sombre|dark (?:patch|zone) (?:under|on) the (?:chin|throat)|gorge sombre", re.I),
     "smooth": re.compile(r"liss|bruit|rugueu|bossel|irr[ée]gulier|lumpy|bumpy|noisy|rough surface|jagged|crénel|cren[ée]l|facett|angulaire|faceted", re.I),
 }
 
@@ -165,6 +166,66 @@ if "ground" in ops:
     lo, hi = bbox(body)
     body.location -= Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
     bpy.ops.object.transform_apply(location=True)
+if "chin" in ops:
+    # 26/12 (the owner): the underside of the chin was never seen by any picture, so the texture there took the HAIR colour.
+    # Repaint, in the texture only, the dark downward-facing triangles under the chin with the skin colour read on the face.
+    try:
+        import numpy as np
+        me = body.data
+        mw = body.matrix_world
+        rot = mw.to_3x3()
+        zs = [(mw @ v.co).z for v in me.vertices]
+        xs = [(mw @ v.co).x for v in me.vertices]
+        ys = [(mw @ v.co).y for v in me.vertices]
+        zlo, Hh_ = min(zs), (max(zs) - min(zs)) or 1.0
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        img = next(n.image for n in body.material_slots[0].material.node_tree.nodes if n.type == "TEX_IMAGE")
+        W, Ht = img.size
+        px = np.empty(W * Ht * 4, dtype=np.float32)
+        img.pixels.foreach_get(px)
+        px = px.reshape(Ht, W, 4)
+        uv = me.uv_layers.active.data
+        def tex(u, v):
+            return px[min(Ht - 1, max(0, int(v * Ht))), min(W - 1, max(0, int(u * W))), :3]
+        def luma(c):
+            return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+        tris = []
+        for poly in me.polygons:
+            if len(poly.loop_indices) != 3:
+                continue
+            c = mw @ poly.center
+            n = (rot @ poly.normal).normalized()
+            t3 = [uv[i].uv.copy() for i in poly.loop_indices]
+            tris.append((c, n, (c.z - zlo) / Hh_, t3, (sum(a.x for a in t3) / 3, sum(a.y for a in t3) / 3)))
+        skin = []
+        for c, n, f, t3, uc in tris:
+            if n.y < -0.5 and 0.82 <= f <= 0.90 and abs(c.x - cx) < 0.05 * Hh_:
+                col = tex(*uc)
+                if col[0] > 0.55 and col[0] > col[1] > col[2] and col[0] - col[2] > 0.08:
+                    skin.append(col)
+        report["chin_repaint"] = 0
+        if len(skin) >= 20:
+            skin = np.median(np.array(skin), axis=0)
+            sl = luma(skin)
+            for c, n, f, t3, uc in tris:
+                if n.z < -0.45 and 0.78 <= f <= 0.87 and c.y < cy + 0.01 * Hh_ and abs(c.x - cx) < 0.045 * Hh_ and luma(tex(*uc)) < 0.62 * sl:
+                    a, b, cc = (np.array([q.x * W, q.y * Ht]) for q in t3)
+                    lo_ = np.floor(np.minimum(np.minimum(a, b), cc)).astype(int)
+                    hi_ = np.ceil(np.maximum(np.maximum(a, b), cc)).astype(int)
+                    xx, yy = np.meshgrid(np.arange(max(0, lo_[0] - 1), min(W, hi_[0] + 2)), np.arange(max(0, lo_[1] - 1), min(Ht, hi_[1] + 2)))
+                    d = (b[1] - cc[1]) * (a[0] - cc[0]) + (cc[0] - b[0]) * (a[1] - cc[1])
+                    if abs(d) < 1e-9:
+                        continue
+                    l1 = ((b[1] - cc[1]) * (xx + 0.5 - cc[0]) + (cc[0] - b[0]) * (yy + 0.5 - cc[1])) / d
+                    l2 = ((cc[1] - a[1]) * (xx + 0.5 - cc[0]) + (a[0] - cc[0]) * (yy + 0.5 - cc[1])) / d
+                    m = (l1 > -0.15) & (l2 > -0.15) & (1 - l1 - l2 > -0.15)
+                    px[yy[m], xx[m], :3] = skin * 0.93
+                    report["chin_repaint"] += 1
+            if report["chin_repaint"]:
+                img.pixels.foreach_set(px.reshape(-1))
+                img.update()
+    except Exception as e:
+        report["chin_error"] = str(e)[:200]
 report["triangles"] = sum(len(p.vertices) - 2 for p in body.data.polygons)
 bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_animations=False)
 open(report_file, "w", encoding="utf-8").write(json.dumps(report))
@@ -194,6 +255,8 @@ def ops_for(facts: dict[str, Any], groups: list[dict[str, Any]], asked: str = ""
         ops.append("holes")
     if _WORDS["smooth"].search(asked or ""):
         ops.append("smooth")
+    if _WORDS["chin"].search(asked or ""):
+        ops.append("chin")
     if proportion_factors(asked):
         ops.append("proportions")
     if ops:
@@ -212,7 +275,7 @@ def accept(before: dict[str, Any], after: dict[str, Any], groups_before: list, g
     if tb and ta < 0.5 * tb and not report.get("dropped_vertices"):
         return False, f"the repair lost too much geometry ({tb} -> {ta} triangles)"
     sb, sa = model_score(before, groups_before), model_score(after, groups_after)
-    changed = bool(report.get("dropped_parts")) or bool(report.get("smoothed")) or bool(report.get("proportions")) or (not before.get("normals") and after.get("normals")) or len(groups_after) < len(groups_before)
+    changed = bool(report.get("dropped_parts")) or bool(report.get("smoothed")) or bool(report.get("proportions")) or bool(report.get("chin_repaint")) or (not before.get("normals") and after.get("normals")) or len(groups_after) < len(groups_before)
     if sa > sb + 1e-9 or (sa >= sb - 1e-9 and changed):
         return True, f"score {sb:.1f} -> {sa:.1f}"
     return False, f"no improvement (score {sb:.1f} -> {sa:.1f})"

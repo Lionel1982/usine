@@ -6,6 +6,7 @@ description = "Composes a piece of music (WAV) with ACE-Step 1.5 running locally
 name = "audio.music"
 description = "Produce a piece of music (WAV, stereo 48 kHz) from a description of style, mood and instruments: game theme, video soundtrack, ambient loop. params.description REQUIRED (English prompts work best); params.seconds 10-120 (default 30); params.lyrics optional (instrumental otherwise); params.bpm, params.key optional. Checked after generation: file not empty, duration close to the one asked, no silence, no clipping."
 quality = 0.7
+dependencies = ["audio.sfx"]
 inputs = { type = "object", properties = { description = { type = "string" }, seconds = { type = "number" }, lyrics = { type = "string" }, bpm = { type = "integer" }, key = { type = "string" }, seed = { type = "integer" } } }
 outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, audio = { type = "object" }, verified = { type = "boolean" } } }
 [requirements]

@@ -444,11 +444,12 @@ def _closeups(ctx: RunContext, a: Artifact) -> Any:
 
 LIMB_COUNT = (
     "LIMB COUNT (a figure, character or creature): a close-up sheet is attached (rows: lower body from 5 angles, torso and arms from "
-    "4, head from 3; the label of each picture is written on it). Before any other remark, write for EACH picture how many legs, "
+    "4, head from 3, then the head seen from BELOW (row chin, 3 pictures); the label of each picture is written on it). Before any other remark, write for EACH picture how many legs, "
     "feet or shoes, arms, hands and heads you count. The count must be the same from every angle and match the anatomy of the "
     "subject (a biped has two legs, two feet, two arms, two hands, one head). A third leg or shoe, a missing foot or hand, two "
     "heads, a limb that appears only from the side: all are blocks, whatever the front view shows. Never say 'feet present' "
-    "without the number counted on the side and back close-ups. THEN judge the size of the feet on the side close-ups: shoes or boots "
+    "without the number counted on the side and back close-ups. A figure CUT IN HALF or in quarters (one side or the legs missing, a flat wall where the body stops, a slab or a column instead of a person, on the side and back close-ups) is a block (cut model), whatever the front view shows. FACE TEXTURE on the head close-ups: a face whose texture is smeared, striped or blocky (eyes, mouth or nose melted, tiles or stretched pixels visible) is a block (smeared texture), even if the shape is right. ON THE CHIN ROW look under the chin and the neck: skin there must be skin-coloured. A dark patch of hair colour (or any dark smear) "
+    "under the chin or on the throat, where the texture was never seen and was filled with the hair, is a block (dark chin). THEN judge the size of the feet on the side close-ups: shoes or boots "
     "that end as stubs, pegs or straight columns with no toe, clearly shorter than about one eighth of the figure's height or much "
     "smaller than the feet of the reference picture, are a block (feet too small): a figurine on such feet looks unfinished and "
     "tips over (GLB 114, 26/12: feet about a third too short, nobody had said it)."
@@ -1283,15 +1284,30 @@ def _refused_video(tasks: list[Task], asked: str) -> Task | None:
     return videos[-1]
 
 
+def cycle_floor(store: Any, ticket_id: str) -> Any:
+    """When a person last reopened this ticket from its defects (engine.reopen_for_defects): corrections, repeats and the unchanged-file
+    guard count from then on, so the new cycle is not stopped at once by the budget the previous cycle spent."""
+    from datetime import datetime
+
+    raw = store.meta_get(f"reopen.since.{ticket_id}")
+    try:
+        return datetime.fromisoformat(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
 def correction_usage(store: Any, ticket_id: str) -> dict[str, float]:
     """What the corrections asked by the judge already cost: rounds, and seconds of the card (the first production is not
     counted: a video alone takes most of an hour)."""
     tasks = {t.id: t for t in store.find(Task, ticket_id=ticket_id)}
+    floor = cycle_floor(store, ticket_id)
     seconds = sum(float((r.metrics or {}).get("duration_s") or 0) for r in store.find(Run, ticket_id=ticket_id)
-                  if (t := tasks.get(r.task_id)) and _is_redo(t) and t.capability.startswith(("media.", "render.")))
+                  if (t := tasks.get(r.task_id)) and _is_redo(t) and t.capability.startswith(("media.", "render."))
+                  and (floor is None or t.created_at >= floor))
     # attempts made again inside a first video (builtins/video.py); a video made again already counts whole, by its run
     seconds += max((float((t.outputs or {}).get("repair_seconds") or 0) for t in tasks.values() if not _is_redo(t)), default=0.0)
-    rounds = sum(1 for t in tasks.values() if t.capability == VERDICT and (t.outputs or {}).get("decision") == "redo")
+    rounds = sum(1 for t in tasks.values() if t.capability == VERDICT and (t.outputs or {}).get("decision") == "redo"
+                 and (floor is None or t.created_at >= floor))
     return {"rounds": rounds, "gpu_seconds": round(seconds, 1)}
 
 
@@ -1311,8 +1327,10 @@ def _budget_stop(ctx: RunContext) -> str:
 def _unchanged_since_redo(store: Any, ticket_id: str, task_id: str, asked: str) -> bool:
     """True when the last correction left the refused file exactly as it was: asking again would refuse the same bytes for
     ever, however the experts word it."""
+    floor = cycle_floor(store, ticket_id)
     asked_again = [t for t in store.find(Task, ticket_id=ticket_id)
-                   if t.capability == VERDICT and t.id != task_id and (t.outputs or {}).get("decision") == "redo"]
+                   if t.capability == VERDICT and t.id != task_id and (t.outputs or {}).get("decision") == "redo"
+                   and (floor is None or t.created_at >= floor)]
     if not asked_again:
         return False
     since = max(t.created_at for t in asked_again)  # what that verdict judged was made before it was created
@@ -1485,8 +1503,9 @@ def loop_repeats(store: Any, ticket_id: str, task_id: str, upheld: list[dict[str
         return 0
     current_task = store.get(Task, task_id) if task_id else None
     cutoff = current_task.created_at if current_task is not None else None
+    floor = cycle_floor(store, ticket_id)
     rounds = [t for t in store.find(Task, ticket_id=ticket_id) if t.capability == VERDICT and t.id != task_id and (t.outputs or {}).get("upheld")
-              and (cutoff is None or t.created_at < cutoff)]
+              and (cutoff is None or t.created_at < cutoff) and (floor is None or t.created_at >= floor)]
     return sum(1 for t in rounds if _defects_resemble(current, _defect_signature(t.outputs["upheld"])))
 
 def verdict(ctx: RunContext) -> Result:
@@ -1650,6 +1669,11 @@ def verdict(ctx: RunContext) -> Result:
         if repeats >= 1:  # first repetition: change the strategy instead of repeating the previous attempt
             outputs["strategy_change"] = True
             asked += "\n- (these same defects were already refused in the previous round: change the approach, do not redo it identically)"
+    if (floor := cycle_floor(store, tid)) is not None and not any(
+            t.capability == VERDICT and (t.outputs or {}).get("decision") == "redo" and t.created_at >= floor
+            for t in store.find(Task, ticket_id=tid)):
+        outputs["strategy_change"] = True  # first verdict of a cycle a person reopened: the previous approach did not pass
+        asked += "\n- (a person reopened this ticket: these defects were refused in the previous cycle; change the approach, do not redo it identically)"
     dynamic = _dynamic_corrections(ctx, upheld)
     if dynamic:
         again = _task(ctx.task.ticket_id, f"Juge : réinspection ({round_ + 1})", PANEL, [x["id"] for x in dynamic], round=round_ + 1)
@@ -1696,6 +1720,7 @@ def _learn_model(ctx: RunContext, upheld: list[dict[str, Any]]) -> None:
     made = [t for t in store.find(Task, ticket_id=ctx.task.ticket_id) if t.capability == "media.workflow" and (t.outputs or {}).get("workflow")]
     if not home or not made or not any(modeler_is_3d(t) for t in made[-1:]):
         return
+    # 26/12: a sheet/several-views workflow never becomes the reference for a single image in the journal.
     ticket = store.get(Ticket, ctx.task.ticket_id)
     text = (ticket.goal or ticket.title) if ticket else ""
     has_image = bool(made[-1].params.get("values")) or bool(made[-1].inputs)

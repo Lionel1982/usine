@@ -7,7 +7,7 @@ from usine.contracts import Task, TaskStatus, TicketStatus
 
 
 def _figure_ticket(u, prepare_status=TaskStatus.FAILED):
-    t = u.engine.create_ticket("Figurine d'une character")
+    t = u.engine.create_ticket("Figurine d'une aventurière")
     u.engine.activate(t.id)
     plan = Task(ticket_id=t.id, title="Planifier", capability="plan.request", status=TaskStatus.SUCCEEDED)
     model = Task(ticket_id=t.id, title="Générer le modèle 3D", capability="media.workflow", status=TaskStatus.SUCCEEDED)

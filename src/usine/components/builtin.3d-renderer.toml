@@ -6,6 +6,7 @@ description = "Renders an EXISTING .glb/.gltf 3D model from several camera angle
 name = "render.multiview"
 description = "Render an EXISTING 3D model (GLB/GLTF) from several angles around it (default 0,90,180,270 degrees) with Blender. inputs.glb is REQUIRED: the real artifact made by an earlier media.workflow (3D generation) task, given as {\"from\": \"<task key>\"} -- never a text prompt, never empty. Use this instead of media.image whenever the request is to SHOW an already-produced 3D model from multiple angles; media.image only invents pictures from words and cannot see the model. params.angles optional: a list of azimuth degrees (default [0, 90, 180, 270])."
 quality = 0.75
+dependencies = ["media.image"]
 inputs = { type = "object", required = ["glb"], properties = { glb = { description = "the GLB/GLTF artifact to render, e.g. {\"from\": \"<task key that produced it>\"}" }, angles = { type = "array", items = { type = "integer" }, description = "azimuth degrees around the model, default [0, 90, 180, 270]" } } }
 outputs = { type = "object", required = ["images"], properties = { images = { type = "array", items = { type = "string" }, description = "one rendered PNG artifact id per angle actually produced" } } }
 [requirements]

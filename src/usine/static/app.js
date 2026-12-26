@@ -4,7 +4,7 @@
 const L = {
   status: {
     new: "nouvelle", analyzing: "analyse", planned: "planifiée", closed: "close",
-    draft: "brouillon", active: "en cours", paused: "suspendu", waiting_decision: "attend une décision",
+    draft: "brouillon", active: "en file", paused: "suspendu", waiting_decision: "attend une décision",
     done: "terminé", failed: "échec", cancelled: "annulé",
     pending: "en attente", ready: "prête", running: "en cours", succeeded: "réussie", blocked: "bloquée",
     interrupted: "interrompue", needs_decision: "question posée", open: "ouverte", answered: "répondue", withdrawn: "retirée",
@@ -88,6 +88,8 @@ let lastTaskParamKey = "";
 // une fois, sans empêcher de cliquer ensuite un autre projet dans la liste.
 let lastProjectParamKey = "";
 const spaces = { overview, ordre, tickets, ticketView, lineageView, codeTicketView, valider, benchView, components, models, comfyui, projects, code, git: gitView, talk, journal, agents, chiffres: chiffresView };
+// Les espaces « studio » (shell.js, ux.js, studios.js) s'inscrivent eux-mêmes : la navigation reste découplée du runtime.
+Object.assign(spaces, (window.UsineStudio && window.UsineStudio.spaces) || {});
 
 function parseRoute() {
   let h = location.hash.replace(/^#/, "") || "/";
@@ -100,13 +102,16 @@ function parseRoute() {
   state.params = params;
   const tab = params.tab || "";
   if (h.startsWith("/tickets/")) return ["ticketView", h.split("/")[2], "", tab];
+  let sm;
+  if ((sm = h.match(/^\/dev(?:\/([^/]+)(?:\/([^/]+))?)?$/))) return ["studioDev", sm[1] || "", sm[2] || "", tab];
+  if ((sm = h.match(/^\/studio(?:\/([a-z0-9]+))?$/))) return ["studioCreation", sm[1] || "", "", tab];
   if (/^\/versions\/[\w-]+$/.test(h)) return ["lineageView", h.split("/")[2], "", tab];
   if (/^\/bench\/[\w.-]+$/.test(h)) return ["benchView", h.split("/")[2], "", tab];
   if (/^\/agents\/[a-z0-9_-]+$/.test(h)) return ["agents", h.split("/")[2], "", tab];
   // 18/12 (the owner: « quand je clique sur tickets à valider ça ne fait rien »): #/valider and #/valider/<projet> list them
   if (/^\/(valider|code)(\/[^/]+)?$/.test(h) && (h.startsWith("/valider") || h.split("/").length === 3)) return ["valider", h.split("/")[2] || "", "", tab];
   if (/^\/code\/[^/]+\/[^/]+$/.test(h)) { const [, , p, id] = h.split("/"); return ["codeTicketView", p, id, tab]; }
-  return [{ "/": "overview", "/cockpit": "overview", "/tickets": "tickets", "/ordre": "ordre", "/productions": "tickets", "/components": "components", "/models": "models", "/comfyui": "comfyui", "/projects": "projects", "/code": "code", "/fabrique": "code", "/git": "git", "/talk": "talk", "/journal": "journal", "/agents": "agents", "/chiffres": "chiffres" }[h] || "overview", "", "", tab];
+  return [{ "/": "accueil", "/accueil": "accueil", "/parcours": "parcours", "/cockpit": "overview", "/missions": "missions", "/fiches": "agents", "/regnes": "regnes", "/ressources": "ressources", "/parametres": "parametres", "/usage": "usage", "/tickets": "tickets", "/resultats": "resultats", "/ordre": "ordre", "/productions": "tickets", "/components": "components", "/models": "models", "/comfyui": "comfyui", "/projects": "projects", "/code": "code", "/fabrique": "code", "/git": "git", "/talk": "talk", "/journal": "journal", "/agents": "agentsLive", "/chiffres": "chiffres" }[h] || "accueil", "", "", tab];
 }
 
 // Barre d'onglets commune : liens (l'URL porte l'onglet) ou boutons (état local à la vue).
@@ -126,12 +131,12 @@ const hashOf = (path, params = {}) => {
   return `#${path}${qs ? `?${qs}` : ""}`;
 };
 // Les quatre espaces de la barre supérieure. Chaque sous-vue reste joignable par son ancienne URL.
-const PRODUCTION_TABS = [["demandes", "Demandes", "#/tickets"], ["produits", "Derniers produits", "#/tickets?tab=produits"], ["code", "Tickets de code", "#/tickets?tab=code"], ["decoupages", "Découpages", "#/tickets?tab=decoupages"], ["archives", "Archives", "#/tickets?tab=archives"], ["ordre", "Ordre", "#/ordre"], ["projets", "Projets", "#/projects"]];
+const PRODUCTION_TABS = [["demandes", "Demandes", "#/tickets"], ["produits", "Derniers produits", "#/tickets?tab=produits"], ["code", "Tickets de code", "#/tickets?tab=code"], ["decoupages", "Découpages", "#/tickets?tab=decoupages"], ["archives", "Archives", "#/tickets?tab=archives"], ["ordre", "Ordre", "#/ordre"]];
 const productionTabs = (active, counts = {}) => tabBar(PRODUCTION_TABS.map(([key, label, href]) => ({ key, label, href, n: counts[key] })), active);
-const SYSTEM_TABS = [["models", "Modèles", "#/models"], ["comfyui", "ComfyUI", "#/comfyui"], ["components", "Compétences", "#/components"], ["agents", "Agents", "#/agents"], ["chiffres", "Chiffres", "#/chiffres"]];
+const SYSTEM_TABS = [["models", "Modèles", "#/models"], ["comfyui", "ComfyUI", "#/comfyui"], ["components", "Compétences", "#/components"], ["agents", "Fiches des agents", "#/fiches"], ["chiffres", "Chiffres", "#/chiffres"]];
 const systemTabs = (active) => tabBar(SYSTEM_TABS.map(([key, label, href]) => ({ key, label, href })), active);
 const codeSpaceTabs = (active) => tabBar([{ key: "code", label: "Tickets de code", href: "#/code" }, { key: "git", label: "Git", href: "#/git" }], active);
-const VIEW_TITLES = { overview: "Cockpit", ordre: "Ordre de la file", tickets: "Productions", components: "Compétences", models: "Modèles", comfyui: "ComfyUI", projects: "Projets", code: "Fabrique", git: "Git", talk: "Communication", journal: "Journal", agents: "Agents", chiffres: "Chiffres", valider: "Tickets à valider", ticketView: "Ticket", lineageView: "Versions", codeTicketView: "Ticket de code", benchView: "Banc d’essai" };
+const VIEW_TITLES = { resultats: "Derniers résultats", overview: "Cockpit", ordre: "Ordre de la file", tickets: "Productions", components: "Compétences", models: "Modèles", comfyui: "ComfyUI", projects: "Projets", code: "Fabrique", git: "Git", talk: "Communication", journal: "Journal", agents: "Agents", chiffres: "Chiffres", valider: "Tickets à valider", ticketView: "Ticket", lineageView: "Versions", codeTicketView: "Ticket de code", benchView: "Banc d’essai", accueil: "Accueil", parcours: "Parcours", missions: "Missions", agentsLive: "Agents", studioDev: "Studio Dev", studioCreation: "Studio Création", regnes: "Règnes", ressources: "Ressources", parametres: "Paramètres", usage: "Usage" };
 
 let renderRunning = false;
 let lastLiveAt = 0;
@@ -146,11 +151,7 @@ async function render() {
   if (space !== "ticketView") lastTaskParamKey = "";
   if (space !== "projects") lastProjectParamKey = "";
   state.tab = tab || "";
-  const activeSpace = ["ticketView", "lineageView", "tickets", "projects", "ordre"].includes(space) ? "productions"
-    : ["git", "valider", "codeTicketView", "code"].includes(space) ? "fabrique"
-      : ["components", "models", "comfyui", "agents", "benchView", "chiffres"].includes(space) ? "systeme"
-        : space === "overview" ? "cockpit" : "";
-  document.querySelectorAll(".topnav a[data-space]").forEach((a) => a.classList.toggle("active", a.dataset.space === activeSpace));
+  window.UsineShell?.setActive(space, state.params);
   if (!["ticketView", "lineageView"].includes(space)) document.getElementById("popin")?.remove();
   if (!["codeTicketView", "git"].includes(space)) delete $("#main").dataset.view;
   const key = `${space}|${arg || ""}|${arg2 || ""}|${tab || ""}`;
@@ -159,7 +160,9 @@ async function render() {
   renderRunning = true;
   try {
     // Retour immédiat au clic : la page ne reste plus figée sur l'écran précédent pendant 1 à 20 s.
-    if (changed) $("#main").innerHTML = `<div class="view-loading" role="status" aria-live="polite"><span class="spin"></span> ${esc(VIEW_TITLES[space] || "Chargement")}…</div>`;
+    // Les onglets de Missions restent affichés pendant le chargement (la page de données met parfois plusieurs secondes à arriver).
+    const loadTabs = space === "tickets" ? productionTabs(TICKET_TABS.some(([k]) => k === tab) ? tab : "demandes") : space === "ordre" ? productionTabs("ordre") : "";
+    if (changed) $("#main").innerHTML = `${loadTabs}<div class="view-loading" role="status" aria-live="polite"><span class="spin"></span> ${esc(VIEW_TITLES[space] || "Chargement")}…</div>`;
     await spaces[space](arg, arg2, tab);
     window.UsineI18n?.apply(document.getElementById("main"));
     refreshTopbar();
@@ -189,15 +192,22 @@ function scheduleLiveRefresh(immediate = false) {
     render();
   }, wait);
 }
+// La fiche d'équipe détaillée contient des plis, une zone de collage et des actions : un
+// rafraîchissement automatique effacerait la lecture ou la saisie. Elle a son bouton Actualiser.
+function liveRefreshAllowed() {
+  const [space, arg] = parseRoute();
+  return !(space === "agents" && arg);
+}
 // Rattrapage pour les espaces que le flux ne couvre pas entièrement (fichiers écrits par l'usine de code).
 function liveTick(space, ms) {
   if (document.hidden || renderRunning) return;
   if (parseRoute()[0] !== space) return;
+  if (!liveRefreshAllowed()) return;
   // Un rendu utilisateur vient de rafraîchir les données : inutile de repayer la requête tout de suite.
   if (Date.now() - Math.max(lastLiveAt, lastRenderDoneAt) < ms) return;
   scheduleLiveRefresh(true);
 }
-window.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleLiveRefresh(true); });
+window.addEventListener("visibilitychange", () => { if (!document.hidden && liveRefreshAllowed()) scheduleLiveRefresh(true); });
 
 window.addEventListener("hashchange", () => { state.selectedTask = null; closeCmd(); closeActivity(); render(); });
 
@@ -210,8 +220,9 @@ function connect() {
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     const [space, arg] = parseRoute();
+    if (space === "agents" && arg) return;
     if (space === "ticketView" && ev.ticket_id && ev.ticket_id !== arg) return;
-    if (space === "codeTicketView" || space === "git" || space === "benchView") return; // the code factory writes files, not events; a re-render would wipe what is typed
+    if (space === "codeTicketView" || space === "git" || space === "benchView" || space === "studioDev") return; // the code factory writes files, not events; a re-render would wipe what is typed
     if (space === "components") return; // la Galaxie (Cytoscape) se recharge par son bouton Actualiser ; un événement ne doit pas détruire la carte
     if (space === "tickets" && state.params.tab === "produits") return; // la galerie est lourde : elle a son bouton Actualiser, on ne la recharge pas sous les doigts
     scheduleLiveRefresh();
@@ -391,7 +402,9 @@ document.getElementById("activity-scrim")?.addEventListener("click", closeActivi
 
 let cmdItems = [], cmdIndex = 0, cmdData = null;
 const CMD_PAGES = [
-  { label: "Cockpit", sub: "Page", href: "#/" },
+  ...(window.UsineShell ? window.UsineShell.ALL.map((n) => ({ label: n.label, sub: "Espace", href: n.href })) : []),
+  { label: "Studio Création · Galerie", sub: "Espace", href: "#/studio/galerie" },
+  { label: "Cockpit détaillé", sub: "Page", href: "#/cockpit" },
   { label: "Productions · Demandes", sub: "Page", href: "#/tickets" },
   { label: "Productions · Tickets de code", sub: "Page", href: "#/tickets?tab=code" },
   { label: "Productions · Projets", sub: "Page", href: "#/projects" },
@@ -400,7 +413,7 @@ const CMD_PAGES = [
   { label: "Système · Modèles", sub: "Page", href: "#/models" },
   { label: "Système · ComfyUI", sub: "Page", href: "#/comfyui" },
   { label: "Système · Compétences (Galaxie)", sub: "Page", href: "#/components" },
-  { label: "Système · Agents", sub: "Page", href: "#/agents" },
+  { label: "Fiches des agents", sub: "Page", href: "#/fiches" },
   { label: "Système · Chiffres", sub: "Page", href: "#/chiffres" },
   { label: "Journal", sub: "Page", href: "#/journal" },
   { label: "Activité récente", sub: "Ouvrir le tiroir", run: () => openActivity() },
@@ -895,7 +908,8 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { subject, action } = b.dataset;
   const said = { analyse: "Analyse demandée", resume: "Demande relancée", backlog: "Remise au backlog", corriger: "Correction demandée à Claude" }[action];
-  if (await pressed(b, "…", async () => { await api(`/api/subjects/${subject}`, { action }); return true; })) { toast(said); render(); }
+  let said2 = said;
+  if (await pressed(b, "…", async () => { const r = await api(`/api/subjects/${subject}`, { action }); if (r && r.note) said2 = r.note; return true; })) { toast(said2); render(); }
 });
 document.addEventListener("change", async (e) => {
   const s = e.target.closest("[data-mode]");
@@ -1182,7 +1196,7 @@ function cockpitDeliveries(liv) {
   }
   rows.sort((a, b) => new Date(b.when || 0) - new Date(a.when || 0));
   const top = rows.slice(0, 4);
-  return `<div class="card cockpit-deliveries"><div class="spread"><h2>Dernières livraisons</h2><a class="small" href="#/?tab=livraisons">Tout voir →</a></div>${top.length ? top.map((r) => `<div class="cd-row"><div class="cd-main"><a href="${r.href}"><b>${esc(String(r.title || "").slice(0, 90))}</b></a><span class="small off">${esc(r.sub)} · ${when(r.when)}</span></div>${r.ok ? '<span class="pill s-done">livré</span>' : '<span class="pill s-waiting_decision">à valider</span>'}</div>`).join("") : `<div class="empty">Rien livré pour l'instant.</div>`}</div>`;
+  return `<div class="card cockpit-deliveries"><div class="spread"><h2>Dernières livraisons</h2><a class="small" href="#/cockpit?tab=livraisons">Tout voir →</a></div>${top.length ? top.map((r) => `<div class="cd-row"><div class="cd-main"><a href="${r.href}"><b>${esc(String(r.title || "").slice(0, 90))}</b></a><span class="small off">${esc(r.sub)} · ${when(r.when)}</span></div>${r.ok ? '<span class="pill s-done">livré</span>' : '<span class="pill s-waiting_decision">à valider</span>'}</div>`).join("") : `<div class="empty">Rien livré pour l'instant.</div>`}</div>`;
 }
 
 function cockpitHealth(o) {
@@ -1287,7 +1301,7 @@ async function overview(arg, arg2, tab) {
   }
   const code = o.code || [];
   document.title = (o.pause_globale?.active ? "⏸ PAUSE · " : "") + document.title.replace(/^⏸ PAUSE · /, "");
-  const tabs = tabBar(OVERVIEW_TABS.map(([key, label]) => ({ key, label, href: hashOf("/", { tab: key === "direct" ? "" : key }) })), vue);
+  const tabs = tabBar(OVERVIEW_TABS.map(([key, label]) => ({ key, label, href: hashOf("/cockpit", { tab: key === "direct" ? "" : key }) })), vue);
   let body;
   if (vue === "direct") {
     body = `<div class="cockpit-grid"><div class="cockpit-main">
@@ -1371,18 +1385,19 @@ async function tickets(arg, arg2, tab) {
   const q = codeQ();
   const hadFocus = document.activeElement?.id === "q-texte";
   const over = (t) => t && ["done", "cancelled"].includes(t.status);
+  const pname = (id) => (((projects || []).find((p) => p.id === id) || {}).name || id);
   const reqRow = ({ r, t }) => {
     const full = t && tks.find((x) => x.id === t.id);
     const title = t ? (t.title || r.text) : r.text;
     const project = r.project_id || t?.project_id || "";
     return `<tr class="${t ? "clickable" : ""}" ${t && hid.has(t.id) ? 'data-hidden="1"' : ""} ${t ? `data-href="#/tickets/${esc(t.id)}"` : ""} data-qp="${esc(r.project_id || "")}" data-qt="${esc(`${r.text} ${t ? t.title : ""}`.toLowerCase())}">
         <td class="prod-title" title="${esc(r.text || "")}"><b>${esc(String(title).slice(0, 150))}${String(title).length > 150 ? "…" : ""}</b>${delBtn(t)}${eyeBtn(t)}
-          <div class="small off prod-meta">${t ? kindChip(t.kind) : ""}${project ? `<span class="tag">${esc(project)}</span>` : ""}<span>${esc(r.source || "")}</span></div></td>
+          <div class="small off prod-meta">${t ? kindChip(t.kind) : ""}${project ? `<span class="tag proj-tag" style="--pc:${window.UsineShell.projColor(pname(project))}">${esc(pname(project))}</span>` : ""}<span>${esc(r.source || "")}</span></div></td>
         <td>${t ? pill(t.status) : pill(r.status)} ${outcomePill(full)}</td>
         <td>${full ? `${full.tasks_done}/${full.tasks_total}` : ""}</td>
         <td>${t ? prioSel(`plat||${t.id}`, t.priority) : ""}</td><td class="small">${when(r.created_at)}</td></tr>`;
   };
-  const orphanRow = (t) => `<tr class="clickable" ${hid.has(t.id) ? 'data-hidden="1"' : ""} data-href="#/tickets/${esc(t.id)}" data-qp="${esc(t.project_id || "")}" data-qt="${esc(String(t.title || "").toLowerCase())}"><td class="prod-title"><b>${esc(String(t.title || "").slice(0, 150))}${String(t.title || "").length > 150 ? "…" : ""}</b>${delBtn(t)}${eyeBtn(t)}<div class="small off prod-meta">${kindChip(t.kind)}${t.project_id ? `<span class="tag">${esc(t.project_id)}</span>` : ""}<span>créé directement</span></div></td><td>${pill(t.status)}</td><td>${t.tasks_done}/${t.tasks_total}</td><td>${prioSel(`plat||${t.id}`, t.priority)}</td><td class="small">${when(t.created_at)}</td></tr>`;
+  const orphanRow = (t) => `<tr class="clickable" ${hid.has(t.id) ? 'data-hidden="1"' : ""} data-href="#/tickets/${esc(t.id)}" data-qp="${esc(t.project_id || "")}" data-qt="${esc(String(t.title || "").toLowerCase())}"><td class="prod-title"><b>${esc(String(t.title || "").slice(0, 150))}${String(t.title || "").length > 150 ? "…" : ""}</b>${delBtn(t)}${eyeBtn(t)}<div class="small off prod-meta">${kindChip(t.kind)}${t.project_id ? `<span class="tag proj-tag" style="--pc:${window.UsineShell.projColor(pname(t.project_id))}">${esc(pname(t.project_id))}</span>` : ""}<span>créé directement</span></div></td><td>${pill(t.status)}</td><td>${t.tasks_done}/${t.tasks_total}</td><td>${prioSel(`plat||${t.id}`, t.priority)}</td><td class="small">${when(t.created_at)}</td></tr>`;
   const all = reqs.flatMap((r) => (r.tickets.length ? r.tickets : [null]).map((t) => ({ r, t })));
   const liveRows = all.filter((x) => !over(x.t) && !(!x.t && x.r.status === "cancelled") && (showHid || !(x.t && hid.has(x.t.id))));
   const orphanLive = orphan.filter((t) => !over(t) && (showHid || !hid.has(t.id)));
@@ -1396,7 +1411,7 @@ async function tickets(arg, arg2, tab) {
   const projectOptions = [...new Set([...(state.codeProjects || []), ...projects.map((p) => p.id)])];
   const filterBar = (withEpic) => `<div class="card"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
       <b>Filtrer</b>
-      <select id="q-projet"><option value="">Tous les projets</option>${projectOptions.map((p) => `<option value="${esc(p)}"${q.projet === p ? " selected" : ""}>${esc(p)}</option>`).join("")}</select>
+      <select id="q-projet"><option value="">Tous les projets</option>${projectOptions.map((p) => `<option value="${esc(p)}"${q.projet === p ? " selected" : ""}>${esc(pname(p))}</option>`).join("")}</select>
       <input id="q-texte" type="search" style="min-width:260px" placeholder="${withEpic ? "Chercher : numéro, titre, épopée…" : "Chercher : demande, ticket, projet…"}" value="${esc(q.texte)}">
       ${withEpic ? `<select id="q-epopee"><option value="">Toutes les épopées</option>${(state.codeEpics || []).map((e) => `<option value="${esc(e)}"${q.epopee === e ? " selected" : ""}>${esc(e)}</option>`).join("")}</select>` : ""}
       <button class="ghost" id="q-raz">Effacer les filtres</button>
@@ -2096,7 +2111,7 @@ async function lineageView(id) {
         <button type="button" data-do="note">Commenter</button><button type="button" class="primary" data-do="restart" title="Une nouvelle version reprend le plan et les résultats de celle-ci ; ce que tu écris sert de consigne ; les versions suivantes sont abandonnées (grisées, pas supprimées)">Repartir de celle-ci</button></form>
     </div>`;
   };
-  $("#main").innerHTML = `<div class="small"><a href="#/tickets/${esc(last.ticket_id)}">← Retour à la dernière version</a></div>
+  $("#main").innerHTML = `<div class="back-row"><a class="back-link" href="#/missions">← Missions</a><a class="back-link" href="#/tickets/${esc(last.ticket_id)}">Retour à la dernière version</a></div>
     <h1>${esc(String(vs[0].title).replace(/^v\d+ : /, ""))} <span class="small muted">· ${vs.length} version${vs.length > 1 ? "s" : ""}</span></h1>
     <div class="small muted" style="margin:-8px 0 12px">Les versions se succèdent de haut en bas. Commente une version, ou repars d'elle : les suivantes restent visibles mais flétries. <button type="button" class="ghost small js-agent-palette">＋ Ajouter un agent</button></div>
     ${palette(d.attachables)}
@@ -2189,13 +2204,18 @@ function goalCard(goals, t) {
   </div>`;
 }
 
+const PROOF_CACHE = new Map();
 async function ticketView(id) {
   const typing = document.activeElement;
   if (typing?.value && typing.closest?.(".opinion, #ticket-msg, #restart-panel, #project-resume-form")) return; // a live event must not wipe what is being typed
   const d = await api(`/api/tickets/${id}`);
   const projectInfo = await api(`/api/tickets/${id}/project`).catch(() => ({ available: false }));
   const whyData = await api(`/api/tickets/${id}/why`).catch(() => null);
-  const proofData = await api(`/api/tickets/${id}/proof`).catch(() => null);
+  // Le dossier de preuve met jusqu'à 6 s à se calculer : on n'attend plus, la fiche s'affiche tout de suite et la preuve s'insère à son arrivée.
+  // Un seul appel à la fois par fiche, et pas plus d'un par minute (les mises à jour en direct redessinent la fiche souvent).
+  const pc = PROOF_CACHE.get(id);
+  const proofData = pc ? pc.v : null;
+  const proofPromise = pc && (pc.busy || Date.now() - pc.t < 60000) ? null : (PROOF_CACHE.set(id, { v: proofData, t: pc ? pc.t : 0, busy: true }), fetch(`/api/tickets/${encodeURIComponent(id)}/proof`).then((r) => (r.ok ? r.json() : null)).catch(() => null)); // fetch direct : api() est annulé à chaque redessin
   const t = d.ticket;
   const runsByTask = {};
   for (const r of d.runs) (runsByTask[r.task_id] ||= []).push(r);
@@ -2232,7 +2252,9 @@ async function ticketView(id) {
         : `${d.deferred ? `<button class="primary" data-act="force_pass" title="L'usine attend d'avoir prouvé qu'elle sait faire du plus simple ; ce bouton la fait passer quand même">⏩ Passer quand même</button>` : ""}<button class="primary" data-act="resume_now" title="Reprend la demande et la met en tête de la file ; elle démarre dès que la carte graphique est libre">▶ Reprendre maintenant</button>
       ${t.status === "paused" ? "" : `<button data-act="pause">Suspendre</button>`}
       <button class="danger" data-act="cancel">Annuler / supprimer</button>`}</div></div>`;
-  const metaHtml = `${d.deferred ? `<div class="card" style="border-left:3px solid var(--warn,#c90);margin-bottom:8px"><b>En attente, sans question.</b> ${esc(fr(d.deferred))}</div>` : ""}<div class="small muted ticket-meta">${done}/${live.length} tâches · révision ${t.revision} · <select id="set-project" title="Projet qui regroupe cette demande"><option value="">sans projet</option>${(d.projects || []).map((p) => `<option value="${esc(p.id)}" ${p.id === t.project_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select> · créé ${when(t.created_at)}</div>
+    const projName = t.project_id ? (((d.projects || []).find((p) => p.id === t.project_id) || {}).name || t.project_id) : "";
+  const projChip = projName ? `<div class="ticket-proj-line"><span class="ticket-proj" style="--pc:${window.UsineShell.projColor(projName)}" title="Projet auquel appartient cette demande">${window.UsineShell.icon("folder", 13)} ${esc(projName)}</span></div>` : "";
+  const metaHtml = `${projChip}${d.deferred ? `<div class="card" style="border-left:3px solid var(--warn,#c90);margin-bottom:8px"><b>En attente, sans question.</b> ${esc(fr(d.deferred))}</div>` : ""}<div class="small muted ticket-meta">${done}/${live.length} tâches · révision ${t.revision} · <select id="set-project" title="Projet qui regroupe cette demande"><option value="">sans projet</option>${(d.projects || []).map((p) => `<option value="${esc(p.id)}" ${p.id === t.project_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select> · créé ${when(t.created_at)}</div>
     ${state.restartOpen === id ? `<div class="card" id="restart-panel"><h3>Recommencer depuis zéro</h3>
       <div class="small muted" style="margin-bottom:6px">Prompt d'origine : modifie-le si tu veux. Les étapes en cours et leurs calculs sont annulés ; ce parcours reste visible, marqué abandonné.</div>
       <textarea id="restart-text" rows="5" style="width:100%">${esc(state.restartText ?? d.prompt)}</textarea>
@@ -2248,8 +2270,8 @@ async function ticketView(id) {
       ${whyData.staffing ? `<details class="fold" data-key="ticket-why-staffing-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-why-staffing-${t.id}`) ? "open" : ""}><summary><b>Staffing décidé</b></summary><pre class="small">${esc(JSON.stringify(whyData.staffing, null, 1))}</pre></details>` : ""}
       ${whyData.attempt_comparison ? `<details class="fold" data-key="ticket-why-attempts-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-why-attempts-${t.id}`) ? "open" : ""}><summary><b>Comparaison des essais</b> · ${esc(whyData.attempt_comparison.verdict || "")}</summary><pre class="small">${esc(JSON.stringify(whyData.attempt_comparison, null, 1))}</pre></details>` : ""}
     </div></details>` : "";
-  const pf = proofData?.verification || {};
-  const proofHtml = proofData ? `<details class="fold" data-key="ticket-proof-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-proof-${t.id}`) ? "open" : ""}><summary><b>Preuve du livrable</b> · <b>${esc(pf.outcome_label || (pf.verified_done ? "conformité vérifiée" : "conformité non démontrée"))}</b></summary>
+  const buildProof = (proofData) => { const pf = proofData?.verification || {};
+  return proofData ? `<details class="fold" data-key="ticket-proof-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-proof-${t.id}`) ? "open" : ""}><summary><b>Preuve du livrable</b> · <b>${esc(pf.outcome_label || (pf.verified_done ? "conformité vérifiée" : "conformité non démontrée"))}</b></summary>
     <div class="card small">
       <div>Critères requis satisfaits : <b>${esc(pf.criteria_required_satisfied ?? 0)} / ${esc(pf.criteria_required_total ?? 0)}</b> · critères sans preuve : <b>${esc(pf.criteria_satisfied_without_evidence ?? 0)}</b> · preuves non rattachées : <b>${esc(pf.criteria_satisfied_with_unlinked_evidence ?? 0)}</b></div>
       <div>Dernier verdict : <b>${esc(pf.review_decision || "aucun")}</b> · blocs retenus : <b>${esc(pf.upheld_blocks ?? 0)}</b></div>
@@ -2259,7 +2281,8 @@ async function ticketView(id) {
       ${((proofData.improvements?.proposals || []).length || (proofData.improvements?.versions || []).length) ? `<details data-key="ticket-proof-improvements-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-proof-improvements-${t.id}`) ? "open" : ""}><summary>Améliorations (${(proofData.improvements.proposals || []).length} proposition(s), ${(proofData.improvements.versions || []).length} version(s))</summary><ul class="small">${(proofData.improvements.proposals || []).slice(0, 12).map((p) => `<li><b>${esc(p.status || "proposée")}</b> · ${esc(p.title || p.id || "")}</li>`).join("")}${(proofData.improvements.versions || []).slice(0, 12).map((v) => `<li>version ${esc(v.version ?? v.id ?? "?")} · ${esc(v.status || "")}</li>`).join("")}</ul></details>` : ""}
       ${(proofData.artifacts || []).length ? `<details data-key="ticket-proof-artifacts-${esc(t.id)}" ${OPEN_DETAILS.has(`ticket-proof-artifacts-${t.id}`) ? "open" : ""}><summary>Inventaire des artefacts (${proofData.artifacts.length})</summary><ul class="small">${proofData.artifacts.slice(0, 30).map((a) => `<li>${esc(a.name)} · v${esc(a.version)}${a.task_id ? " · tâche " + esc(a.task_id) : ""}${a.in_delivery ? " · dans le livrable" : ""}</li>`).join("")}</ul></details>` : ""}
       <a class="small" href="/api/tickets/${encodeURIComponent(id)}/proof" target="_blank">Ouvrir le dossier JSON</a>
-    </div></details>` : "";
+    </div></details>` : ""; };
+  const proofHtml = `<div id="proof-slot">${buildProof(proofData)}</div>`;
   const incomingHtml = incomingFilesHtml(d.request);
   const incomingSummaryHtml = incomingHtml ? `<div class="card"><div class="small muted">Fichiers entrants</div>${incomingHtml}</div>` : "";
   const requestHtml = d.request ? `<details class="fold" data-key="ticket-request-${esc(id)}" ${OPEN_DETAILS.has(`ticket-request-${id}`) ? "open" : ""}><summary><b>Demande complète</b></summary><div class="card" style="margin-top:10px"><div class="spec">${esc(d.request.text)}</div>${incomingHtml}</div></details>` : "";
@@ -2301,8 +2324,9 @@ async function ticketView(id) {
       ${projectCard(projectInfo, t)}
       ${requestHtml}${specHtml}${summaryProdHtml}${incomingSummaryHtml}${goalFold}`;
   }
-  $("#main").innerHTML = `${headHtml}${metaHtml}${ticketTabs}${proofHtml}${whyHtml}${bodyHtml}`;
+  $("#main").innerHTML = `<div class="back-row"><a class="back-link" href="#/missions">← Missions</a></div>${headHtml}${metaHtml}${ticketTabs}${proofHtml}${whyHtml}${bodyHtml}`;
 
+  if (proofPromise) proofPromise.then((p) => { if (!p) { PROOF_CACHE.set(id, { v: proofData, t: 0, busy: false }); return; } PROOF_CACHE.set(id, { v: p, t: Date.now(), busy: false }); const slot = document.getElementById("proof-slot"); if (slot && location.hash.includes(id)) slot.innerHTML = buildProof(p); });
   drawEdges(view.tasks);
   wireDnd(document, () => id, () => ticketView(id));
   $("#old-plan")?.addEventListener("click", () => { state.showOld = !state.showOld; ticketView(id); });
@@ -2592,6 +2616,7 @@ function agentMethodsHtml(profile) {
 }
 
 async function agents(arg) {
+  if (arg && window.UsineEquipe?.agentDetail) return window.UsineEquipe.agentDetail(arg);
   const main = $("#main");
   if (arg) {
     const d = await api(`/api/agent-profiles/${encodeURIComponent(arg)}`);
@@ -2619,7 +2644,7 @@ async function agents(arg) {
       ${addedMethods ? `<h3>Méthodes ajoutées depuis le départ</h3><ul>${addedMethods}</ul>` : `<p class="small muted">Aucune méthode ajoutée depuis la fiche initiale.</p>`}
       ${(pr.gaps_closed || []).length ? `<div class="small"><b>Manques résolus :</b> ${esc(pr.gaps_closed.join(", "))}</div>` : ``}
     </div>` : ``;
-    main.innerHTML = `<p><a href="#/agents">← Retour aux agents</a></p>
+    main.innerHTML = `<p><a href="#/fiches">← Retour aux fiches des agents</a></p>
       <h1>${esc(p.profession?.title || p.agent_id)}</h1>${systemTabs("agents")}
       <div class="card">
         <div class="row"><b>${esc(p.agent_id)}</b> ${agentStatusPill(p.status)} <span class="small muted">v${esc(p.revision)}</span></div>
@@ -3710,7 +3735,6 @@ async function projects() {
   const cachedRecap = selected ? (PROJECT_RECAP_CACHE[selected.id]?.data || null) : null;
   $("#main").innerHTML = `<div id="projects-view">
     <div class="spread"><div><h1>Projets</h1><p class="muted small" style="margin:0">Regroupez les demandes par projet, puis créez, rattachez, modifiez ou détachez-les.</p></div><button type="button" class="primary" id="new-project-toggle">${state.projectNewOpen ? "Fermer" : "＋ Nouveau projet"}</button></div>
-    ${productionTabs("projets")}
     <div class="projects-layout">
       <aside class="card projects-side">
         <div class="spread"><h2>${ps.length} projet${ps.length > 1 ? "s" : ""}</h2></div>
@@ -4307,7 +4331,7 @@ async function codeTicketView(p, id) {
     todo = `<div class="card situation tone-${st === "fait" ? "ok" : "run"}"><div class="sit-head">${d.en_cours ? "En cours" : esc(d.fait_par || ST[st] || st)}</div>${d.en_cours ? `<div class="sit-line"><span>En ce moment</span><div><span class="spin"></span> l'usine travaille dessus : <b>${esc(d.etat_usine.phase || "")}</b>${d.etat_usine.essai ? `, essai ${esc(d.etat_usine.essai)}` : ""}${d.etat_usine.phase_ts ? `, depuis ${Math.max(0, Math.round((Date.now() / 1000 - d.etat_usine.phase_ts) / 60))} min` : ""}</div></div>` : ""}${st === "fait" ? resultBox(d.validation_tableau, p) : ""}</div>`;
   }
   const journal = d.journal.map((e) => [e, sayCode(e)]).filter(([, s]) => s);
-  $("#main").innerHTML = `<div class="small"><a href="#/tickets">← Demandes et tickets</a></div>
+  $("#main").innerHTML = `<div class="back-row"><a class="back-link" href="#/dev/${esc(p)}">← Studio Dev</a></div>
     <div class="spread"><h1>${esc(t.id)} · ${esc(t.titre)}</h1>${codePill(st)}</div>
     <div class="small muted" style="margin:-8px 0 16px">${esc(d.fait_par)}${t.origine ? ` · issu de ${esc(t.origine)}` : ""}${t.auteur ? ` · écrit par ${esc(t.auteur)}` : ""}</div>
     ${todo}
@@ -4535,12 +4559,14 @@ connect();
 // (meta manual_order) et l'orchestrateur le suit pour attribuer la carte graphique. « Rendre à l'usine » l'efface.
 async function ordre() {
   const d = await api("/api/ordre");
+  const projects = await api("/api/projects?resume=1").catch(() => []);
+  const pname = (id) => (((projects || []).find((p) => p.id === id) || {}).name || id);
   const items = d.items || [];
   const save = async (ids) => { await api("/api/ordre", { ids, by: "the owner" }); await render(); };
   const row = (it, i) => `<div class="card ord-row${it.has_card ? " ord-head" : ""}" data-id="${esc(it.id)}">
       <div class="ord-top"><span class="ord-n">${i + 1}</span>
         <a href="#/tickets/${esc(it.id)}"><b>${esc(String(it.title || it.id).slice(0, 120))}</b></a></div>
-      <div class="small off prod-meta">${it.project_id ? `<span class="tag">${esc(it.project_id)}</span>` : ""}<span>priorité ${esc(it.priority)}</span>${it.pinned ? "<span>📌 ordre manuel</span>" : ""}${it.running ? "<span>● en cours</span>" : ""}<span>${esc(it.steps_left)} étape(s)</span></div>
+      <div class="small off prod-meta">${it.project_id ? `<span class="tag proj-tag" style="--pc:${window.UsineShell.projColor(pname(it.project_id))}">${esc(pname(it.project_id))}</span>` : ""}<span>priorité ${esc(it.priority)}</span>${it.pinned ? "<span>📌 ordre manuel</span>" : ""}${it.running ? "<span>● en cours</span>" : ""}<span>${esc(it.steps_left)} étape(s)</span></div>
       ${it.has_card ? `<div class="small">A la carte graphique maintenant.</div>` : it.reason ? `<div class="small ord-why">Attend : ${esc(it.reason)}</div>` : ""}
       <div class="ord-btns"><button type="button" class="ghost" data-mv="top" title="En tête">⤒ En tête</button><button type="button" class="ghost" data-mv="up">▲</button><button type="button" class="ghost" data-mv="down">▼</button></div></div>`;
   $("#main").innerHTML = `${productionTabs("ordre")}
@@ -4555,16 +4581,35 @@ async function ordre() {
     ids.splice(b.dataset.mv === "top" ? 0 : b.dataset.mv === "up" ? Math.max(0, i - 1) : Math.min(ids.length, i + 1), 0, id);
     save(ids);
   }));
+  // 26/12 (the owner) : glisser une carte sur une autre pour changer l'ordre (meme sauvegarde que les boutons).
+  let ordFrom = null;
+  $("#main").querySelectorAll(".ord-row").forEach((el) => {
+    el.draggable = true;
+    el.addEventListener("dragstart", (e) => { ordFrom = el.dataset.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ordFrom); el.classList.add("dragging"); });
+    el.addEventListener("dragend", () => { el.classList.remove("dragging"); $("#main").querySelectorAll(".ord-row").forEach((x) => x.classList.remove("drag-over")); });
+    el.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; el.classList.add("drag-over"); });
+    el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
+    el.addEventListener("drop", (e) => {
+      e.preventDefault(); el.classList.remove("drag-over");
+      const to = el.dataset.id, ids = items.map((x) => x.id);
+      const a = ids.indexOf(ordFrom), b = ids.indexOf(to);
+      if (!ordFrom || a < 0 || b < 0 || a === b) return;
+      ids.splice(a, 1);
+      ids.splice(a < b ? ids.indexOf(to) + 1 : ids.indexOf(to), 0, ordFrom);
+      save(ids);
+    });
+  });
+
 }
 
 // 26/12 (the owner) : visionneuse GLB integree dans « Derniers produits » — ouvrir le modele 3D dans le navigateur, sans le telecharger.
 function openGlbViewer(url, title) {
   const dlg = document.getElementById("glb-dialog");
-  const v = document.getElementById("glb-viewer");
+  const v = document.getElementById("glb-canvas");
   if (!dlg || !v) return;
   const t = document.getElementById("glb-title"); if (t) t.textContent = title || "Apercu 3D";
   const a = document.getElementById("glb-open"); if (a) a.href = url;
-  v.setAttribute("src", url);
+  if (window.GlbViewer) window.GlbViewer.load(url);
   if (typeof dlg.showModal === "function") { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute("open", "");
 }
 document.addEventListener("click", (e) => {
@@ -4576,6 +4621,5 @@ document.addEventListener("click", (e) => {
 });
 (function () {
   const dlg = document.getElementById("glb-dialog");
-  const v = document.getElementById("glb-viewer");
-  if (dlg && dlg.addEventListener) dlg.addEventListener("close", () => { if (v) v.removeAttribute("src"); });
+  if (dlg && dlg.addEventListener) dlg.addEventListener("close", () => { if (window.GlbViewer) window.GlbViewer.clear(); });
 })();

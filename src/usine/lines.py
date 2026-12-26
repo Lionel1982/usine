@@ -281,7 +281,21 @@ def _workflow_3d(
     pick = modeler.best([w for w in workflows if first_load_image(w)], request, has_image, rows)
     if pick:
         return pick["workflow"]
-    return next((w for w in workflows if norm(w["name"]).startswith("3d") and first_load_image(w)), None)
+    return next((w for w in workflows if norm(w["name"]).startswith("3d") and first_load_image(w)
+                 and not (w.get("profile") or {}).get("needs_several_views")), None)
+
+
+SHEET_4VIEW_PROMPT = (
+    "character turnaround reference sheet for a 3D model: exactly four full-body views of the SAME character, "
+    "arranged in a 2x2 grid on ONE square image with four equal quadrants (two columns and two rows), one view per "
+    "quadrant. TOP-LEFT quadrant: FRONT view, character facing the viewer. TOP-RIGHT quadrant: BACK view, character "
+    "seen from behind. BOTTOM-LEFT quadrant: LEFT side profile view. BOTTOM-RIGHT quadrant: RIGHT side profile view. "
+    "Each view shows the whole character from head to toe, at the same scale as the other three, centred in its own "
+    "quadrant with a clear empty margin on all four sides. Nothing may cross or touch the vertical or horizontal "
+    "midline; no view may overlap another; no body part may be cut by an edge. Same outfit, hairstyle, colours and "
+    "proportions in all four views. Plain white background, no text, no caption, no label, no border, no extra views. "
+    "The image will be cut into its four quadrants, so each quadrant must contain exactly one complete view."
+)
 
 
 def _multiview_workflow(workflows, journal=None):
@@ -296,10 +310,14 @@ def _multiview_workflow(workflows, journal=None):
         keys = [f["key"] for f in w.get("fields") or []
                 if f.get("node") == "LoadImage" and str(f.get("key", "")).endswith(".image")]
         nm = str(w.get("name", "")).lower()
-        if "multi_view" in nm:  # 3d_pixal3d_multi_views : UNE planche turnaround 4 vues
+        if p.get("needs_several_views"):
+            # graph-detected (ImageCropV2 quarters or two LoadImage): one LoadImage = a sheet is needed first.
+            if len(keys) == 1:
+                cands.append((w, keys, "sheet"))
+            elif len(keys) >= 2:
+                cands.append((w, keys, "views"))
+        elif "multi_view" in nm:  # old name-only fallback when no profile was supplied
             cands.append((w, keys, "sheet" if len(keys) == 1 else "views"))
-        elif p.get("needs_several_views") and len(keys) >= 2:  # 3d_hunyuan3d_multiview_to_model : face + dos
-            cands.append((w, keys, "views"))
     if not cands:
         return None
     pref = [c for c in cands if "pixal3d" in str(c[0].get("name", "")).lower() or "trellis" in str(c[0].get("name", "")).lower()]
@@ -402,9 +420,16 @@ def choose(
 
     if hit["3d"]:
         w3 = _workflow_3d(wfs, request, bool(imgs), journal)
+        mv = _multiview_workflow(wfs, journal)
+        if mv and w3 and mv[2] == "sheet":  # 26/12: sheet route or single image: the journal decides, no fixed preference
+            from . import modeler as _m
+
+            if not _m.sheet_preferred(journal or [], mv[0].get("name", ""), w3.get("name", ""))[0]:
+                mv = None
+        if not w3 and mv:  # a sheet-first workflow is the only 3D option installed
+            w3 = mv[0]
         if not w3:
             return Route("model-3d", "Modèle 3D", False, why="aucun workflow 3D utilisable n'est installé", candidates=["media.workflow"])
-        mv = _multiview_workflow(wfs, journal)
         if mv:  # 25/12 : multi-vues quand il existe (planche 4 vues ou face + dos)
             w3, _mv_keys, _mv_kind = mv
         field_ = first_load_image(w3)
@@ -424,10 +449,8 @@ def choose(
                 tasks.insert(idx, _t(
                     "sheet", "Planche turnaround 4 vues (reference pour le modele 3D multi-vues)", "media.image",
                     inputs={"request": "{request}", "image": {"from": "image"}},
-                    params={"quality": "qualite", "count": 1, "format": "paysage",
-                            "suffix": "character turnaround reference sheet: four full-body views of the same character side by side "
-                                      "from left to right (front view, back view, left side view, right side view), same outfit and "
-                                      "colours, evenly spaced, plain white background, no text, no labels"},
+                    params={"quality": "qualite", "count": 1, "format": "carre",
+                            "suffix": SHEET_4VIEW_PROMPT},
                 ))
                 m["inputs"] = {"image": {"from": "sheet"}}
                 m.setdefault("params", {})["image_field"] = keys[0]

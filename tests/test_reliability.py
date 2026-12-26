@@ -184,8 +184,8 @@ def test_an_unplanned_ticket_is_judged_by_the_finished_requests_that_look_like_i
     for i in range(3):  # simple images that did not come out: the kind has not shown it can do simple work
         _ticket(u, f"icone isolee numero {i}", ["media.image"], TicketStatus.FAILED, deliverable=False)
     for i in range(3):  # requests about portraits turned out complex
-        _ticket(u, f"portraits expressions personnages norbert saint gratin {i}", ["media.image"] * 9, TicketStatus.DONE)
-    similar = u.engine.create_ticket("portraits expressions personnages norbert saint gratin")
+        _ticket(u, f"portraits expressions personnages alpha beta gamma {i}", ["media.image"] * 9, TicketStatus.DONE)
+    similar = u.engine.create_ticket("portraits expressions personnages alpha beta gamma")
     similar.status = TicketStatus.ACTIVE
     u.store.put(similar)
     other = u.engine.create_ticket("calculer une somme de nombres")

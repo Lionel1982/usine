@@ -6,6 +6,7 @@ description = "Fixes a project from a failure report; cannot weaken tests."
 name = "software.repair"
 description = "Fix a software project given a failure report"
 quality = 0.5
+dependencies = ["software.test"]
 [requirements]
 gpu_vram_mb = 12000
 exclusive = ["ollama"]

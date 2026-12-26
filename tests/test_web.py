@@ -438,13 +438,44 @@ def test_an_applications_quick_request_goes_before_a_priority_0_ticket(srv):
     assert (o._card_class(live), live.priority) < (o._card_class(fig), fig.priority)
 
 def test_the_products_page_has_an_inline_glb_viewer():
-    """26/12 (the owner) : on regarde un GLB depuis l'onglet « Derniers produits » sans le telecharger (bouton Voir en 3D)."""
+    """26/12 (the owner) : visionneuse 3D dans l'onglet « Derniers produits » : complete, fil de fer, argile (monochrome)."""
     from pathlib import Path
 
     static = Path(__file__).resolve().parent.parent / "src" / "usine" / "static"
     html = (static / "index.html").read_text(encoding="utf-8")
     js = (static / "app.js").read_text(encoding="utf-8")
-    assert 'id="glb-dialog"' in html and "<model-viewer" in html and "model-viewer.min.js" in html
-    assert "rp-glb-view" in js and "openGlbViewer" in js and "data-glb-url" in js
-    mv = static / "model-viewer.min.js"
-    assert mv.is_file() and mv.stat().st_size > 100_000
+    assert 'id="glb-dialog"' in html and 'id="glb-canvas"' in html
+    for m in ("complete", "wire", "clay"):
+        assert f'data-glb-mode="{m}"' in html
+    assert "glbviewer.js" in html and "importmap" in html
+    assert "rp-glb-view" in js and "openGlbViewer" in js and "data-glb-url" in js and "GlbViewer.load" in js
+    for rel in ("glbviewer.js", "vendor/three.module.min.js", "vendor/three.core.min.js",
+                "vendor/loaders/GLTFLoader.js", "vendor/controls/OrbitControls.js"):
+        f = static / rel
+        assert f.is_file() and f.stat().st_size > 1000, rel
+
+def test_gallery_3d_button_en_file_and_drag_drop_priority():
+    """26/12 (the owner) : visionneuse 3D dans la galerie Studio et l'accueil, statut « en file », et glisser-deposer pour la priorite."""
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parent.parent / "src" / "usine" / "static"
+    ux = (static / "ux.js").read_text(encoding="utf-8")
+    app = (static / "app.js").read_text(encoding="utf-8")
+    assert "ux-3d-btn" in ux and "data-glb-url" in ux  # UX.media : galerie Studio + Derniers resultats
+    assert "wireOrderDrag" in ux and 'draggable="true"' in ux and "api(\"/api/ordre\"" in ux
+    assert '["en-cours", "En file"]' in ux
+    assert 'active: "en file"' in app
+    assert "dragstart" in app and "ord-row" in app
+
+def test_the_latest_results_title_opens_a_dedicated_screen():
+    """26/12 (the owner) : le titre « Derniers resultats » de l'accueil mene a un ecran dedie de tous les resultats."""
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parent.parent / "src" / "usine" / "static"
+    ux = (static / "ux.js").read_text(encoding="utf-8")
+    app = (static / "app.js").read_text(encoding="utf-8")
+    assert "ux-panel-link" in ux and "async function resultats" in ux
+    assert 'href="#/resultats"' in ux  # le Quartier général ouvre toujours l'écran dédié des résultats
+    assert "accueil, missions, agentsLive, resultats" in ux
+    assert '"/resultats": "resultats"' in app
+    assert 'resultats: "Derniers résultats"' in app

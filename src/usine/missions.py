@@ -28,7 +28,7 @@ from .contracts import Ticket, TicketStatus, new_id, now
 
 KEY = "missions.list"
 MIN_EVERY_S = 60
-ACTIVE = {TicketStatus.DRAFT, TicketStatus.ACTIVE, TicketStatus.PAUSED, TicketStatus.WAITING_DECISION}
+ACTIVE = {TicketStatus.DRAFT, TicketStatus.ACTIVE, TicketStatus.PAUSED, TicketStatus.WAITING_DECISION, TicketStatus.INTERRUPTED}
 _LOCK = threading.Lock()
 
 

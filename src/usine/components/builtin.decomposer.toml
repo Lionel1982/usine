@@ -6,6 +6,7 @@ description = "Splits a wide request into independent unit requests, each of whi
 name = "plan.decompose"
 description = "Split a request that contains several distinct results into child tickets"
 quality = 0.5
+dependencies = ["plan.request"]
 [requirements]
 gpu_vram_mb = 12000
 exclusive = ["ollama"]

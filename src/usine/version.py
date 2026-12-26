@@ -59,6 +59,15 @@ def snapshot(directory: Path = DIR) -> dict:
 LOADED = snapshot()  # figé à l'import : ce que ce processus exécute réellement
 
 
+def _applied_hot(entry: dict) -> bool:
+    """26/12: un correctif dont tous les fichiers de code sont rechargés à chaud (ou sont des tests, de la doc, des fichiers lus à chaque requête) est actif."""
+    from . import hot_code
+
+    files = [f.strip() for f in (entry.get("fichiers") or "").split(",") if f.strip()]
+    code = [f for f in files if not f.startswith(("tests/", "docs/", "src/usine/versions/", "src/usine/static/", "src/usine/components/", "src/usine/recipes/"))]
+    return bool(files) and all(f.endswith(".py") and hot_code.is_applied(f) for f in code)
+
+
 def current() -> dict:
     """Pour /api/chrome : version chargée, version sur disque, correctifs en attente de redémarrage."""
     global _cache
@@ -66,6 +75,6 @@ def current() -> dict:
     if now - _cache[0] > 30.0:
         _cache = (now, snapshot())
     disk = _cache[1]
-    pending = [e for e in disk["last"] if e["id"] not in set(LOADED["ids"])] if disk["n"] != LOADED["n"] else []
+    pending = [e for e in disk["last"] if e["id"] not in set(LOADED["ids"]) and not _applied_hot(e)] if disk["n"] != LOADED["n"] else []
     return {"loaded": LOADED["label"], "disk": disk["label"], "pending": pending,
-            "last": [{k: v for k, v in e.items()} | {"active": e["id"] in set(LOADED["ids"])} for e in disk["last"]]}
+            "last": [{k: v for k, v in e.items()} | {"active": e["id"] in set(LOADED["ids"]) or _applied_hot(e)} for e in disk["last"]]}

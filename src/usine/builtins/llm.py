@@ -52,6 +52,10 @@ def model_for(ctx: RunContext, role: str) -> str:
             model = better
     if llm and llm.routing and s is not None and role != "vision" and model == configured and not seq:
         better = autochoice.pick(s.home, role, model, autochoice.installed(s.ollama.url), llm.routing_min_attempts, llm.routing_margin)
+        vision_model = (getattr(s, "models", None) or {}).get("vision") or DEFAULT_MODELS["vision"]
+        if better and better[0] == vision_model:
+            ctx.log(f"[{role}] choix automatique ignoré : {better[0]} est le modèle vision, jamais un modèle de texte pour {role}")
+            better = None
         if better:
             ctx.log(f"[{role}] choix automatique : {better[1]}")
             model = better[0]
@@ -167,7 +171,7 @@ def ask_model(
         timeout=max(10.0, ctx.remaining_s),
         gate=ctx.gate,
         log_path=log_path,
-        who=f"{role} {ctx.task.title}"[:120],
+        who=f"{'vision' if images else role} {ctx.task.title}"[:120],
         system=system,
         schema=schema,
         json_mode=json_mode,

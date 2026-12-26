@@ -137,7 +137,7 @@ def test_several_figures_make_one_new_picture_then_the_largest_is_cut_out_and_no
 
 def test_the_figure_guard_is_for_figures_going_to_3d_only():
     suffix = "one single character, the whole body fully visible, full body, plain white background"
-    assert SI.figure_guard_on(_ctx(params={"suffix": suffix}), "une jeune character fantasy")
-    assert not SI.figure_guard_on(_ctx(params={"suffix": suffix, "figure_guard": False}), "une jeune character fantasy")
+    assert SI.figure_guard_on(_ctx(params={"suffix": suffix}), "une jeune aventurière fantasy")
+    assert not SI.figure_guard_on(_ctx(params={"suffix": suffix, "figure_guard": False}), "une jeune aventurière fantasy")
     assert not SI.figure_guard_on(_ctx(params={"suffix": suffix}), "un phare sur une falaise")
-    assert not SI.figure_guard_on(_ctx(params={}), "une jeune character fantasy")
+    assert not SI.figure_guard_on(_ctx(params={}), "une jeune aventurière fantasy")

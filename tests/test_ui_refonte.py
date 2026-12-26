@@ -45,8 +45,8 @@ def test_chrome_est_leger_et_suffisant_pour_la_barre_superieure(tmp_path, monkey
         u.close()
 
 
-def test_la_coquille_a_quatre_espaces_et_une_activite_en_tiroir(tmp_path, monkeypatch):
-    """L'index ne porte plus l'ancienne barre latérale : 4 espaces, Activité, recherche globale."""
+def test_la_coquille_studio_a_une_navigation_par_activite_et_une_activite_en_tiroir(tmp_path, monkeypatch):
+    """L'index porte la coque studio : navigation par activité, Activité, recherche globale."""
     monkeypatch.setenv("USINE_HOME", str(tmp_path))
     u = build(load())
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Api(u)))
@@ -54,9 +54,12 @@ def test_la_coquille_a_quatre_espaces_et_une_activite_en_tiroir(tmp_path, monkey
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=10) as r:
             html = r.read().decode("utf-8")
-        for marker in ('class="topbar"', 'data-space="cockpit"', 'data-space="productions"', 'data-space="fabrique"', 'data-space="systeme"', 'id="activity-drawer"', 'id="cmd-input"', 'id="pause-top"'):
+        for marker in (
+            'class="app-shell"', 'class="sidebar"', 'id="sidebar"', 'class="topbar"', 'class="mobile-bar"',
+            'id="activity-drawer"', 'id="cmd-input"', 'id="pause-top"',
+        ):
             assert marker in html, marker
-        assert html.count("data-space=") == 4
+        assert "data-space=" not in html  # l'ancienne barre à quatre espaces n'est plus dans le document
         assert 'class="nav-group"' not in html  # l'ancienne barre latérale à 8 entrées a disparu
         assert re.search(r"app\.css\?v=[0-9a-f]{10}", html) and re.search(r"app\.js\?v=[0-9a-f]{10}", html)
     finally:

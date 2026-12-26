@@ -46,6 +46,15 @@ def test_workflows_listed_like_the_studio(tmp_path):
     )
 
 
+
+def test_a_multiview_workflow_is_not_offered_to_the_planner_for_a_single_image(monkeypatch, tmp_path):
+    dirs, reg = _wf(tmp_path)
+    ws = M.list_workflows(dirs, reg)
+    assert ws
+    multi = dict(ws[0], name="3d_pixal3d_multi_views", profile={**ws[0]["profile"], "needs_several_views": True})
+    monkeypatch.setattr(M, "list_workflows", lambda: [multi])
+    assert "3d_pixal3d_multi_views" not in M.workflows_for_planner()
+
 def test_planner_is_told_about_the_workflows(monkeypatch, tmp_path):
     dirs, reg = _wf(tmp_path)
     ws = M.list_workflows(dirs, reg)

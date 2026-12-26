@@ -1,0 +1,124 @@
+/* Quartier général — la vue d'ensemble de l'Atelier. Panneaux rectangulaires, cuivre mesuré,
+   aucune animation permanente. Chaque chiffre vient de /api/parcours, /api/equipe ou /api/overview. */
+.qg-dashboard { display: flex; flex-direction: column; gap: 14px; }
+.qg-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.qg-summary { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 13px 15px 12px; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 11px; color: var(--text); text-decoration: none; transition: border-color var(--motion), background var(--motion); }
+.qg-summary:hover { border-color: var(--accent); background: var(--surface-2); }
+.qg-summary-k { color: var(--text-off); font-size: 10.5px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
+.qg-summary-value { margin-top: 2px; color: var(--text); font-size: 24px; font-weight: 650; line-height: 1.15; letter-spacing: -.015em; font-variant-numeric: tabular-nums; }
+.qg-summary-value small { color: var(--text-2); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.qg-summary-label { color: var(--text-2); font-size: 12px; line-height: 1.35; }
+.qg-progress { height: 5px; border-radius: 3px; background: var(--bg); border: 1px solid var(--border-soft); overflow: hidden; }
+.qg-progress > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width .4s ease; }
+.qg-summary .qg-progress { margin: 6px 0 1px; }
+.qg-summary-note { color: var(--text-off); font-size: 11.5px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qg-layout { display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(310px, .95fr); gap: 14px; align-items: start; }
+.qg-left, .qg-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.qg-panel { min-width: 0; padding: 14px 16px 15px; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 12px; }
+.qg-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 9px; }
+.qg-panel-head h2 { margin: 0; color: var(--text); font-size: 16px; font-weight: 650; letter-spacing: -.01em; text-transform: none; }
+.qg-panel-head .ux-link { flex: none; font-size: 12px; }
+.qg-empty { padding: 12px 11px; border: 1px dashed var(--border); border-radius: 8px; color: var(--text-off); font-size: 12px; line-height: 1.45; }
+
+/* Mon équipe */
+.qg-crew { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 10px; }
+.qg-agent { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 8px 9px 9px; background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px; color: var(--text); text-decoration: none; transition: border-color var(--motion), transform var(--motion), background var(--motion); }
+.qg-agent:hover { border-color: var(--accent); background: var(--surface-2); transform: translateY(-1px); }
+.qg-agent-portrait { display: flex; align-items: center; justify-content: center; height: 120px; margin-bottom: 3px; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, var(--surface-2) 0%, var(--bg) 78%); border: 1px solid var(--border-soft); border-radius: 7px; }
+.qg-agent-portrait .crew-avatar { width: 106px; height: 106px; }
+.qg-agent-name { display: -webkit-box; overflow: hidden; min-height: 33px; color: var(--text); font-size: 13px; font-weight: 650; line-height: 1.28; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.qg-agent-role { overflow: hidden; color: var(--text-off); font-size: 11.5px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.qg-agent-level { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--text-2); font-size: 10.5px; }
+.qg-agent-level > span { flex: none; }
+.qg-agent-bar { flex: 1; height: 4px; overflow: hidden; background: var(--surface-2); border-radius: 2px; }
+.qg-agent-bar > i { display: block; height: 100%; background: var(--accent); }
+.qg-agent-state { display: flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 11px; line-height: 1.3; }
+.qg-agent-state i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.qg-status-actif .qg-agent-state i { background: var(--accent); box-shadow: 0 0 0 3px rgba(207,141,82,.12); }
+.qg-status-disponible .qg-agent-state i { background: var(--ok); }
+.qg-status-sous_utilise .qg-agent-state i { background: var(--warn); }
+.qg-avatar-note { margin-top: 8px; color: var(--text-off); font-size: 10.5px; line-height: 1.4; }
+
+/* Réseau compact */
+.qg-network-svg { display: block; width: 100%; height: auto; max-height: 245px; margin: 0 auto; }
+.qg-edge { opacity: .48; stroke: var(--text-off); }
+.qg-edge.e-affinite { stroke: var(--accent); opacity: .95; }
+.qg-edge.e-collaboration { stroke: var(--text-2); }
+.qg-edge.e-complementarite { stroke: var(--info); stroke-dasharray: 4 5; }
+.qg-edge.recent { opacity: 1; }
+.qg-node circle { fill: var(--bg); stroke: var(--border); stroke-width: 1.6; }
+.qg-node .qg-node-ini { fill: var(--text); font: 650 12px system-ui, "Segoe UI", sans-serif; }
+.qg-node .qg-node-name { fill: var(--text-2); font: 550 10px system-ui, "Segoe UI", sans-serif; }
+.qg-legend { display: flex; flex-wrap: wrap; gap: 5px 11px; margin-top: 6px; color: var(--text-off); font-size: 10.5px; line-height: 1.4; }
+.qg-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.qg-key { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--text-off); }
+.qg-key.e-affinite { border-color: var(--accent); }
+.qg-key.e-recent { border-color: var(--text); }
+.qg-key.e-complementarite { border-color: var(--info); border-top-style: dashed; }
+.qg-key.e-collaboration { border-color: var(--text-2); }
+
+/* Événements */
+.qg-events { display: grid; gap: 2px; }
+.qg-event { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border-soft); color: var(--text); text-decoration: none; }
+.qg-event:first-child { border-top: 0; padding-top: 1px; }
+.qg-event:hover b { color: var(--accent); }
+.qg-event > i { flex: none; width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: var(--text-off); }
+.qg-event > i.tone-ok { background: var(--ok); }
+.qg-event > i.tone-warn { background: var(--warn); }
+.qg-event > i.tone-info { background: var(--info); }
+.qg-event > span { min-width: 0; }
+.qg-event b { display: block; color: var(--text); font-size: 11.5px; font-weight: 550; line-height: 1.35; }
+.qg-event small { display: block; margin-top: 1px; color: var(--text-off); font-size: 10.5px; }
+
+/* Conseiller */
+.qg-advisor { border-left: 3px solid var(--accent); }
+.qg-advisor-summary { margin: 0 0 7px; color: var(--text-2); font-size: 12px; line-height: 1.45; }
+.qg-advice { display: grid; gap: 5px; margin: 0 0 7px; padding-left: 17px; color: var(--text-2); font-size: 11.5px; line-height: 1.4; }
+.qg-advice a { color: var(--accent); text-decoration: none; }
+.qg-panel-link { font-size: 12px; }
+
+/* Mission principale */
+.qg-mission-kicker { color: var(--text-off); font-size: 11px; text-align: right; }
+.qg-mission-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 18px; align-items: start; }
+.qg-mission-title { color: var(--text); font-size: 16px; font-weight: 650; line-height: 1.3; }
+.qg-mission-grid p { margin: 4px 0 9px; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.qg-mission-progress { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; color: var(--text-2); font-size: 11px; }
+.qg-mission-progress .qg-progress { flex: 1; }
+.qg-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.qg-step { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; line-height: 1.35; }
+.qg-step > i { display: grid; flex: none; place-items: center; width: 17px; height: 17px; border: 1px solid var(--border); border-radius: 50%; color: var(--text-off); font-size: 10px; font-style: normal; font-weight: 700; }
+.qg-step.fait { color: var(--text-2); }
+.qg-step.fait > i { color: var(--ok); border-color: rgba(143,174,120,.55); background: rgba(143,174,120,.09); }
+.qg-step.bloque > i, .qg-step.en_cours > i { color: var(--accent); border-color: rgba(207,141,82,.55); }
+.qg-step.a_venir { opacity: .6; }
+.qg-step small { margin-left: auto; color: var(--accent); font-size: 10.5px; }
+
+/* Missions secondaires */
+.qg-quests { display: grid; }
+.qg-quest { display: flex; align-items: center; gap: 8px; padding: 7px 1px; border-top: 1px solid var(--border-soft); color: var(--text); text-decoration: none; }
+.qg-quest:first-child { border-top: 0; padding-top: 1px; }
+.qg-quest:hover b { color: var(--accent); }
+.qg-quest > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text-off); }
+.qg-quest > i.tone-ok { background: var(--ok); }
+.qg-quest > i.tone-info { background: var(--info); }
+.qg-quest > i.tone-warn { background: var(--warn); }
+.qg-quest > span { flex: 1; min-width: 0; }
+.qg-quest b { display: block; color: var(--text); font-size: 12px; font-weight: 600; line-height: 1.35; }
+.qg-quest small { display: block; margin-top: 1px; overflow: hidden; color: var(--text-off); font-size: 10.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.qg-quest em { flex: none; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-off); font-size: 10.5px; font-style: normal; white-space: nowrap; }
+
+@media (max-width: 1120px) {
+  .qg-layout { grid-template-columns: 1fr; }
+  .qg-crew { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); }
+}
+@media (max-width: 760px) {
+  .qg-summary-grid { grid-template-columns: 1fr; }
+  .qg-summary-note { white-space: normal; }
+  .qg-panel { padding: 13px; }
+  .qg-mission-grid { grid-template-columns: 1fr; gap: 9px; }
+  .qg-crew { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qg-summary, .qg-agent, .qg-progress > i { transition: none; }
+  .qg-agent:hover { transform: none; }
+}

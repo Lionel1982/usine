@@ -7,6 +7,7 @@ resume = "restart"
 name = "review.panel"
 description = "A judge names the experts who must review what was produced"
 quality = 0.5
+dependencies = ["review.expert"]
 [requirements]
 gpu_vram_mb = 12000
 exclusive = ["ollama"]

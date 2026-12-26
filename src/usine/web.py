@@ -28,6 +28,7 @@ from . import (
     backlog_map,
     code_board,
     drain,
+    equipe,
     flows,
     followup,
     git_board,
@@ -38,6 +39,7 @@ from . import (
     outcome,
     overview_board,
     overview_triage,
+    parcours,
     review,
     selfheal,
     skills,
@@ -475,6 +477,49 @@ class Api:
                 out["memory"] = {}
         return out
 
+    # ------------------------------------------------------------------ parcours de démarrage
+    # Lecture dérivée du matériel, du registre et des résultats réels. Les GET ne sondent aucun
+    # fournisseur ; l'analyse est un geste explicite, et le parcours n'installe rien lui-même.
+
+    def parcours_state(self) -> dict[str, Any]:
+        """GET /api/parcours: état du démarrage, du matériel aux premières pistes réelles."""
+        return parcours.get_state(self.u.settings.home, self.u.store, self.u.registry)
+
+    def parcours_scan(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/analyser: vérifier les fournisseurs des capacités clés (aucune installation)."""
+        return parcours.scan(self.u.settings.home, self.u.store, self.u.registry)
+
+    def parcours_choose(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/choisir: choisir une piste, reporter ou reprendre le parcours."""
+        b = body or {}
+        return parcours.choose(
+            self.u.settings.home, self.u.store, self.u.registry,
+            domain_id=str(b.get("domain_id") or ""), action=str(b.get("action") or ""),
+        )
+
+    def parcours_quest_create(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/quetes: créer une mission secondaire validée par de nouvelles preuves."""
+        b = body or {}
+        return parcours.quest_create(
+            self.u.settings.home, self.u.store, self.u.registry,
+            title=str(b.get("title") or ""), domain_id=str(b.get("domain_id") or "*"),
+            target_results=int(b.get("target_results") or 1), source=str(b.get("source") or "utilisateur"),
+        )
+
+    def parcours_quest_action(self, quest_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/quetes/<id>: abandonner ou reprendre une mission secondaire."""
+        return parcours.quest_action(
+            self.u.settings.home, self.u.store, self.u.registry,
+            quest_id, str((body or {}).get("action") or ""),
+        )
+
+    def parcours_quest_suggestion(self, suggestion_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/parcours/suggestions/<id>: accepter ou refuser une suggestion de mission."""
+        return parcours.quest_suggestion_action(
+            self.u.settings.home, self.u.store, self.u.registry,
+            suggestion_id, str((body or {}).get("action") or ""),
+        )
+
     def journal(self, category: str = "", actor: str = "", limit: int = 0) -> dict[str, Any]:
         """16/12 (review of the Overview): what the factory decided, delivered, was blocked on and changed, from BOTH journals
         (the platform events and every code factory's journal.jsonl), noise left out. The summary counts all the entries,
@@ -888,7 +933,7 @@ class Api:
             "web": _web_trace(self.u.settings.home, tid),
             "goals": meta.summary(s, tid) if meta else None,
             "outcome": self._outcome(tid),
-            "retry": dict(zip(("useful", "why"), self.u.engine.retry_is_useful(tid), strict=False)),
+            "retry": dict(zip(("useful", "why"), self.u.engine.retry_is_useful(tid, by="web"), strict=False)),
             "deferred": (getattr(self.u.orchestrator, "_deferred", {}) or {}).get(tid, ""),
         }
 
@@ -1025,6 +1070,98 @@ class Api:
                 "history": AP.history(self.u.settings.home, agent_id),
                 "progression": AP.progression(self.u.settings.home, agent_id),
                 "skill_gaps": skill_docs.agent_gaps(self.u.settings.home, agent_id)}
+
+    # ------------------------------------------------------------------ quartier général de l'équipe
+
+    def _equipe_providers(self) -> dict[str, list[str]]:
+        """Capacités réellement couvertes par le registre, pour ne pas promettre une mission inexistante."""
+        return self.u.registry.capabilities()
+
+    def _equipe_dependencies(self) -> dict[str, list[str]]:
+        """Dépendances déclarées par les capacités du registre : jamais une liste codée en dur."""
+        dependencies: dict[str, list[str]] = {}
+        for manifest in (getattr(self.u.registry, "components", {}) or {}).values():
+            for capability in getattr(manifest, "capabilities", []) or []:
+                raw_name = (
+                    capability.get("name") if isinstance(capability, dict)
+                    else getattr(capability, "name", "")
+                )
+                name = str(raw_name or "").strip()
+                raw_dependencies = (
+                    capability.get("dependencies") if isinstance(capability, dict)
+                    else getattr(capability, "dependencies", None)
+                )
+                required = sorted({
+                    str(item).strip()
+                    for item in (raw_dependencies or []) if str(item).strip()
+                })
+                if name and required:
+                    dependencies[name] = sorted(set(dependencies.get(name, [])) | set(required))
+        return dependencies
+
+    def equipe_overview(self) -> dict[str, Any]:
+        """GET /api/equipe: lecture dérivée de l'équipe, sans écrire ni simuler d'activité."""
+        return equipe.build_team(
+            self.u.settings.home, self.u.store,
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+        )
+
+    def equipe_agent(self, agent_id: str) -> dict[str, Any]:
+        """GET /api/equipe/agents/<id>: fiche d'équipe, arbre de compétences et conseiller."""
+        detail = equipe.agent_detail(
+            self.u.settings.home, self.u.store, agent_id,
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+        )
+        # La fiche d'équipe enrichit la fiche existante sans la remplacer : profil brut, historique
+        # des révisions et progression versionnée restent disponibles pour l'écran et les API.
+        detail.update(self.agent_profile(agent_id))
+        return detail
+
+    def equipe_relation(self, a: str, b: str) -> dict[str, Any]:
+        """GET /api/equipe/relations/<a>/<b>: missions communes, réussites et compétences mobilisées."""
+        return equipe.relation_detail(
+            self.u.settings.home, self.u.store, a, b,
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+        )
+
+    def equipe_export(self, agent_id: str) -> dict[str, Any]:
+        """GET /api/equipe/export/<id>: export structuré prêt pour une IA externe."""
+        return equipe.export_agent(
+            self.u.settings.home, self.u.store, agent_id,
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+        )
+
+    def equipe_quest_create(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/equipe/quetes: ouvrir une mission sur une compétence réelle de l'agent."""
+        b = body or {}
+        return equipe.create_quest(
+            self.u.settings.home, self.u.store, str(b.get("agent_id") or ""), str(b.get("capability") or ""),
+            title=str(b.get("title") or ""), targets=b,
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+            by=str(b.get("by") or "dashboard"),
+        )
+
+    def equipe_quest_action(self, quest_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/equipe/quetes/<id>: abandonner ou rouvrir une mission."""
+        return equipe.quest_action(
+            self.u.settings.home, self.u.store, quest_id, str((body or {}).get("action") or ""),
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+        )
+
+    def equipe_quest_import(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST /api/equipe/quetes/import: réintégrer des missions structurées proposées par une IA externe."""
+        b = body or {}
+        return equipe.import_quests(
+            self.u.settings.home, self.u.store, str(b.get("agent_id") or ""), b.get("payload") or b.get("quests") or [],
+            capability_providers=self._equipe_providers(),
+            capability_dependencies=self._equipe_dependencies(),
+        )
 
     def ticket_why(self, tid: str) -> dict[str, Any]:
         """GET /api/tickets/<id>/why: why this pattern, agent, tool and order."""
@@ -2308,10 +2445,19 @@ class Api:
         if a == "verdict":  # written by the workshop
             return atelier.update(home, tid, analyse="verdict", verdict=str(body.get("text", ""))[:1500])
         if a == "backlog":
-            return atelier.update(home, tid, backlog=True)
+            return atelier.update(home, tid, backlog=True) | {
+                "note": "Mis de c\u00f4t\u00e9 : il n'est plus dans les pannes mais il reste en \u00e9chec. Il ne repart que par \u00ab Reprendre maintenant \u00bb."}
         if a == "resume":
-            self._retry_subject(tid, "web")
-            return atelier.update(home, tid, backlog=None, correction=None, analyse=None, verdict=None)
+            reopened = int(self.u.store.meta_get(f"reopen.count.{tid}", 0) or 0)
+            n = self._retry_subject(tid, "web")
+            kind, note = "retried", "Demande relanc\u00e9e."
+            if int(self.u.store.meta_get(f"reopen.count.{tid}", 0) or 0) > reopened:
+                kind, note = "defects", ("Reprise depuis les d\u00e9fauts : nouvelle revue de tous les fichiers puis corrections "
+                                         "(budget remis \u00e0 z\u00e9ro). Le r\u00e9sultat ne sera livr\u00e9 que s'il est accept\u00e9.")
+            elif n and [v for v in followup.versions(self.u.store, tid) if v["ticket_id"] != tid]:
+                kind, note = "new_attempt", ("Rien ne pouvait changer sur ce ticket (reprises d\u00e9j\u00e0 faites, fichiers identiques) : "
+                                             "une nouvelle tentative de la m\u00eame demande a \u00e9t\u00e9 ouverte et li\u00e9e \u00e0 celui-ci.")
+            return atelier.update(home, tid, backlog=None, correction=None, analyse=None, verdict=None) | {"reprise": kind, "note": note}
         raise ValueError(f"unknown action {a!r}")
 
     def modes(self) -> dict[str, str]:
@@ -2681,6 +2827,12 @@ class Api:
 
 ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("GET", re.compile(r"^/api/overview$"), "overview"),
+    ("GET", re.compile(r"^/api/parcours$"), "parcours_state"),
+    ("POST", re.compile(r"^/api/parcours/analyser$"), "parcours_scan"),
+    ("POST", re.compile(r"^/api/parcours/choisir$"), "parcours_choose"),
+    ("POST", re.compile(r"^/api/parcours/quetes$"), "parcours_quest_create"),
+    ("POST", re.compile(r"^/api/parcours/quetes/(?P<quest_id>qst_[a-f0-9]+)$"), "parcours_quest_action"),
+    ("POST", re.compile(r"^/api/parcours/suggestions/(?P<suggestion_id>sug_[a-z0-9_]+)$"), "parcours_quest_suggestion"),
     ("GET", re.compile(r"^/api/requests$"), "requests"),
     ("POST", re.compile(r"^/api/requests$"), "create_request"),
     ("GET", re.compile(r"^/api/tickets$"), "tickets"),
@@ -2718,6 +2870,13 @@ ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("POST", re.compile(r"^/api/agent-profiles$"), "agent_profile_create"),
     ("GET", re.compile(r"^/api/agent-profiles/(?P<agent_id>[a-z0-9_-]+)$"), "agent_profile"),
     ("POST", re.compile(r"^/api/agent-profiles/(?P<agent_id>[a-z0-9_-]+)/specialize$"), "agent_profile_specialize"),
+    ("GET", re.compile(r"^/api/equipe$"), "equipe_overview"),
+    ("GET", re.compile(r"^/api/equipe/agents/(?P<agent_id>[a-z0-9_-]+)$"), "equipe_agent"),
+    ("GET", re.compile(r"^/api/equipe/relations/(?P<a>[a-z0-9_-]+)/(?P<b>[a-z0-9_-]+)$"), "equipe_relation"),
+    ("GET", re.compile(r"^/api/equipe/export/(?P<agent_id>[a-z0-9_-]+)$"), "equipe_export"),
+    ("POST", re.compile(r"^/api/equipe/quetes$"), "equipe_quest_create"),
+    ("POST", re.compile(r"^/api/equipe/quetes/import$"), "equipe_quest_import"),
+    ("POST", re.compile(r"^/api/equipe/quetes/(?P<quest_id>qte_[a-f0-9]+)$"), "equipe_quest_action"),
     ("GET", re.compile(r"^/api/galaxy$"), "galaxy"),
     ("POST", re.compile(r"^/api/galaxy/refresh$"), "galaxy_refresh"),
     ("GET", re.compile(r"^/api/tickets/(?P<tid>tkt_\w+)/state$"), "ticket_state"),

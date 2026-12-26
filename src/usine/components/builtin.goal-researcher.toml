@@ -7,6 +7,7 @@ description = "Recherche locale ou web encadrée pour un sous-objectif : inventa
 name = "plan.research"
 description = "Guarded research for the meta-planner: params.operations = skills_inventory | mcp_inventory | workflows_inventory | artifact_analysis | documentation | web. Stores a research evidence artifact; never installs or integrates anything automatically."
 quality = 0.75
+dependencies = ["plan.request"]
 
 [execution]
 adapter = "python"

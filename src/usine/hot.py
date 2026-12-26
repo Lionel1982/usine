@@ -333,6 +333,14 @@ def refresh(home_or_settings: Any, registry: Any = None, force: bool = False) ->
         st.last_check = now
     try:
         _scan_prompts(st)
+        from . import hot_code
+
+        def jr(event: str, what: str, note: str) -> None:
+            _journal(home, event, what, note=note)
+            if event == "accepted":
+                st.count += 1
+
+        hot_code.reload_changed(jr)
         if settings is not None:
             reload_settings(settings)
             if registry is not None:
@@ -343,6 +351,9 @@ def refresh(home_or_settings: Any, registry: Any = None, force: bool = False) ->
 
 def prime(settings: Any, registry: Any) -> None:
     """À appeler une fois le démarrage terminé : ce qui est sur disque maintenant est déjà chargé."""
+    from . import hot_code
+
+    hot_code.prime()
     st = state(settings.home)
     seen = {}
     for folder in settings.components_dirs:
@@ -444,6 +455,9 @@ def brief(home: str | Path) -> dict[str, Any]:
     if st.settings.get("error"):
         errors.append(st.settings["error"])
     errors += list(st.component_errors.values())
+    from . import hot_code
+
+    errors += hot_code.errors()
     return {"version": f"r{st.count}", "errors": errors, "restart_needed": list(st.settings.get("restart_needed") or [])}
 
 

@@ -6,6 +6,7 @@ description = "Runs a project's pytest suite in an isolated copy; schedules repa
 name = "software.test"
 description = "Run the automated tests of a software project"
 quality = 0.9
+dependencies = ["software.generate"]
 [execution]
 adapter = "python"
 timeout_s = 600

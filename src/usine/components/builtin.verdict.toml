@@ -7,6 +7,7 @@ resume = "restart"
 name = "review.verdict"
 description = "The judge decides from the experts' opinions"
 quality = 0.5
+dependencies = ["review.visual_compare"]
 [requirements]
 gpu_vram_mb = 12000
 exclusive = ["ollama"]

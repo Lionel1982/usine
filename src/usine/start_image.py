@@ -303,3 +303,78 @@ def figure_guard(ctx: RunContext, files: list[Path], regen: Callable[[str], list
         ctx.log(f"figure check: still {n} figures, the largest one is cut out and goes to the 3D")
         best = [solo] + list(best[1:])
     return best, record
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+# 26/12 (FIG10, GLB 129 coupe a la taille, visage etale) : la planche turnaround 4 vues est decoupee en 4 quarts de 2x2 par le workflow
+# multi-vues. Le generateur d'images l'avait dessinee en UNE RANGEE de 4 figures : chaque quart ne contenait que des moitie de figures.
+# Personne ne regardait la planche avant la 3D. Controle sans modele de vision : une vue par quart, rien sur les axes, marges.
+
+SHEET_RETRIES = 2
+_SHEET_RULE = (
+    "STRICT 2x2 GRID, NOT a row: two columns and two rows of equal size. Exactly ONE complete full-body view in each of the four "
+    "quadrants, centred in its own quadrant, with a wide empty white margin on all sides; the vertical and the horizontal "
+    "middle lines of the picture stay completely empty white."
+)
+
+
+def sheet_guard_on(ctx: RunContext) -> bool:
+    return "turnaround reference sheet" in str(ctx.params.get("suffix") or "").lower() and ctx.params.get("sheet_guard") is not False
+
+
+def sheet_problems(image: Path) -> list[str]:
+    """What is wrong with a 2x2 four-view sheet, read from the pixels (white background); empty when each quadrant holds one view."""
+    from PIL import Image
+
+    im = Image.open(image).convert("RGB")
+    n = 128
+    im = im.resize((n, n))
+    px = im.load()
+    fg = [[min(px[x, y]) < 215 for x in range(n)] for y in range(n)]
+    h = n // 2
+
+    def frac(x0, x1, y0, y1):
+        cells = (x1 - x0) * (y1 - y0)
+        return sum(1 for y in range(y0, y1) for x in range(x0, x1) if fg[y][x]) / cells if cells else 0.0
+
+    out: list[str] = []
+    if frac(h - 3, h + 3, 0, n) > 0.06:
+        out.append("something crosses the vertical middle line")
+    if frac(0, n, h - 3, h + 3) > 0.06:
+        out.append("something crosses the horizontal middle line")
+    for name, (x0, y0) in {"top-left": (0, 0), "top-right": (h, 0), "bottom-left": (0, h), "bottom-right": (h, h)}.items():
+        if frac(x0, x0 + h, y0, y0 + h) < 0.03:
+            out.append(f"the {name} quadrant is empty")
+    if frac(0, 2, 0, n) > 0.04 or frac(n - 2, n, 0, n) > 0.04 or frac(0, n, 0, 2) > 0.04 or frac(0, n, n - 2, n) > 0.04:
+        out.append("a view touches the border of the picture")
+    return out
+
+
+def sheet_guard(ctx: RunContext, files: list[Path], regen: Callable[[str], list[Path]]) -> tuple[list[Path], dict[str, Any] | None]:
+    """A turnaround sheet that is not a clean 2x2 grid is drawn again (twice at most), with the grid rule; the best one goes on. Never blocks."""
+    if not files:
+        return files, None
+    tries: list[tuple[int, int, list[Path], list[str]]] = []
+    current = files
+    for attempt in range(1 + SHEET_RETRIES):
+        try:
+            problems = sheet_problems(current[0])
+        except Exception as e:  # noqa: BLE001
+            ctx.log(f"sheet check: picture not readable ({e!r})")
+            return files, None
+        tries.append((len(problems), attempt + 1, current, problems))
+        if not problems or attempt == SHEET_RETRIES:
+            break
+        ctx.log(f"sheet check: {'; '.join(problems)}: drawing the sheet again as a strict 2x2 grid")
+        try:
+            more = regen(_SHEET_RULE)
+        except TransientError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            ctx.log(f"sheet check: the new sheet failed ({e!r})")
+            break
+        if not more:
+            break
+        current = more
+    n, k, best, problems = min(tries, key=lambda t: (t[0], t[1]))
+    return best, {"sheet_problems": [t[0] for t in tries], "kept_attempt": k, "remaining": problems}

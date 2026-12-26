@@ -43,7 +43,15 @@ def call_stats(log: Path, role: str) -> dict[str, tuple[int, int, float]]:
             e = json.loads(line)
         except ValueError:
             continue
-        if "profil" not in e or not e.get("modele") or str(e.get("qui", "")).split(" ", 1)[0] != role:
+        if "profil" not in e or not e.get("modele"):
+            continue
+        who = str(e.get("qui", "")).split(" ", 1)[0]
+        # 26/12: an image call (judge/expert/verdict) uses the configured vision model, but ask_json used to record it
+        # under "planner ..."; these successes made autochoice pick qwen3-vl as the PLANNER and planner quality fell.
+        if role == "vision":
+            if e.get("profil") != "vision":
+                continue
+        elif who != role or e.get("profil") == "vision":
             continue
         if not e.get("ok") and (e.get("panne") or is_outage(e.get("erreur"))):
             continue  # an outage (card taken, Ollama down, timeout) says nothing about the model

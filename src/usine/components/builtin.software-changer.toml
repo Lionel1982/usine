@@ -6,6 +6,7 @@ description = "Changes an existing project to implement a described change, with
 name = "software.change"
 description = "Modify an existing software project to implement a change, adding tests"
 quality = 0.45
+dependencies = ["software.generate"]
 [requirements]
 gpu_vram_mb = 12000
 exclusive = ["ollama"]

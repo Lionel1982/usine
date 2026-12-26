@@ -173,8 +173,8 @@ def test_statiques_versionnes_immuables_et_cytoscape_differe(srv):
 def test_index_a_le_menu_regroupe_et_plus_git_ni_galaxie_en_entree(srv):
     _, base = srv
     text = get_with_headers(base, "/")[0].decode("utf-8")
-    for marker in ('class="topbar"', 'class="topnav"', 'data-space="cockpit"', 'data-space="productions"', 'data-space="fabrique"', 'data-space="systeme"', 'id="activity-drawer"', 'id="cmd-input"'):
+    for marker in ('class="topbar"', 'class="sidebar"', 'class="workspace"', 'id="mobile-bar"', 'id="activity-drawer"', 'id="cmd-input"'):
         assert marker in text
     assert 'href="#/git"' not in text and 'href="#/components"' not in text
-    assert "data-space=" in text and text.count("data-space=") == 4  # quatre espaces seulement
+    assert 'class="topnav"' not in text and "data-space=" not in text  # la barre du haut est remplacée par la barre latérale (shell.js)
     assert 'class="nav-group"' not in text  # l'ancienne barre latérale a disparu

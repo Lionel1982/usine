@@ -68,6 +68,7 @@ class TicketStatus(StrEnum):
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"  # a person cancelled a step and nothing else can move: not a failure, resumable
 
 
 class TaskStatus(StrEnum):

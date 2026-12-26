@@ -77,7 +77,7 @@ def test_retry_refused_while_nothing_changed_then_allowed_after_a_change(tmp_pat
     try:
         t, package = _case(u)
         with pytest.raises(GraphError, match="rien n'a chang"):
-            u.engine.retry_task(package.id, by="human")
+            u.engine.retry_task(package.id, by="usine (auto)")
         _put(u, t.id, "result/ComfyUI_00071.glb", 2, "produced")
         u.engine.retry_task(package.id, by="human")
         assert u.store.require(Task, package.id).status != TaskStatus.FAILED

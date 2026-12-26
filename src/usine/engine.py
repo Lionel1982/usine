@@ -71,6 +71,18 @@ _DEAD = {TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED}
 _PRINT_STEPS = ("3d.print.prepare", "3d.print.check")
 
 
+def _by_person(dep: Task) -> bool:
+    """A step stopped on purpose by a person (the web button, a CLI cancel). Not a step replaced by a new plan or a rearm."""
+    return dep.status == TaskStatus.CANCELLED and str(dep.status_reason or "").startswith("cancelled by")
+
+
+def _soft_cancelled(dep: Task, task: Task) -> bool:
+    """A review or the packaging does not wait for a step a person cancelled: it judges what exists (26/12, AVENTURIERE PIXAL3D
+    production reelle 2: the redo step was cancelled, the review stayed blocked, the finished model was never judged). The
+    packaging still delivers only what the review validated, so no control is skipped."""
+    return _by_person(dep) and (task.capability.startswith("review.") or task.capability == "deliver.package")
+
+
 def _soft_print(dep: Task, task: Task) -> bool:
     return task.capability == "deliver.package" and dep.capability in _PRINT_STEPS and dep.status in (TaskStatus.FAILED, TaskStatus.BLOCKED)
 _TICKET_FROZEN = {TicketStatus.DONE, TicketStatus.CANCELLED}
@@ -553,10 +565,15 @@ class Engine:
             task = self.store.require(Task, task_id)
             if task.status == TaskStatus.RUNNING:
                 raise GraphError("task is running")
-            if task.capability == "deliver.package":  # a person, the web button and the automatic new try alike
-                useful, why = self.retry_is_useful(task.ticket_id)
-                if not useful:
-                    raise RetryUseless(f"retry refused: {why}")
+            if task.capability == "deliver.package":
+                if by.startswith("usine"):  # the automatic new try never reopens identical files
+                    useful, why = self.retry_is_useful(task.ticket_id, by=by)
+                    if not useful:
+                        raise RetryUseless(f"retry refused: {why}")
+                elif self._quality_refused(task):
+                    # a person clicked on a package the quality control refused: running the package again with the same files
+                    # fails identically (FIG09, 26/12). The retry restarts from the defects instead.
+                    return self.reopen_for_defects(task.ticket_id, by=by)
             if params:
                 unknown = sorted(set(params) - set(task.params))
                 if unknown:
@@ -573,7 +590,7 @@ class Engine:
                 if dep.status == TaskStatus.BLOCKED:
                     self._set_task(dep, TaskStatus.PENDING, "upstream retried")
             t = self.store.require(Ticket, task.ticket_id)
-            if t.status == TicketStatus.FAILED:
+            if t.status in (TicketStatus.FAILED, TicketStatus.INTERRUPTED):
                 self._set_ticket_status(t.id, TicketStatus.ACTIVE, "task retried")
         if by == "human":
             try:  # a human retry gives the goal's time budget a fresh start
@@ -594,14 +611,21 @@ class Engine:
             while changed:  # propagate BLOCKED along chains
                 changed = False
                 for t in tasks.values():
+                    if t.status == TaskStatus.BLOCKED and re.match(r"dependency .* is (cancelled|blocked)$", str(t.status_reason or "")):
+                        deps = [tasks[d] for d in t.depends_on if d in tasks]
+                        if any(_soft_cancelled(d, t) for d in deps) or any(x.status in (TaskStatus.PENDING, TaskStatus.READY) for x in deps):
+                            if not [d for d in deps if d.status in _DEAD and not _soft_print(d, t) and not _soft_cancelled(d, t)]:
+                                self._set_task(t, TaskStatus.PENDING, "upstream cancelled by a person: judging what exists")
+                                changed = True
+                        continue
                     if t.status not in (TaskStatus.PENDING, TaskStatus.READY):
                         continue
                     deps = [tasks[d] for d in t.depends_on if d in tasks]
-                    dead = [d for d in deps if d.status in _DEAD and not _soft_print(d, t)]
+                    dead = [d for d in deps if d.status in _DEAD and not _soft_print(d, t) and not _soft_cancelled(d, t)]
                     if dead:
                         self._set_task(t, TaskStatus.BLOCKED, f"dependency {dead[0].title!r} is {dead[0].status}")
                         changed = True
-                    elif t.status == TaskStatus.PENDING and all(d.status == TaskStatus.SUCCEEDED or _soft_print(d, t) for d in deps):
+                    elif t.status == TaskStatus.PENDING and all(d.status == TaskStatus.SUCCEEDED or _soft_print(d, t) or _soft_cancelled(d, t) for d in deps):
                         if t.capability == "deliver.package":
                             gate = self._gate_packaging_inspection(t, tasks)
                             if gate == "hold":
@@ -633,6 +657,9 @@ class Engine:
         if all(s in (TaskStatus.SUCCEEDED, TaskStatus.CANCELLED) for s in st) and TaskStatus.SUCCEEDED in st:
             if self.store.meta_get(f"packaging.recovery.spec.{ticket_id}"):  # the review ended without asking for the refused package
                 note = improvements.unexecuted_note(self.store, ticket_id)
+                packages = sorted((x for x in tasks if x.capability == "deliver.package"), key=lambda x: x.updated_at)
+                if packages:  # same end as an exhausted budget: non-conforming, best result kept, no blind retry (26/12: FIG01, FIG20)
+                    self._flag_nonconforming(self.store.require(Ticket, ticket_id), tasks, packages[-1])
                 return self._set_ticket_status(ticket_id, TicketStatus.FAILED,
                                                "revue qualité terminée sans accord : rien n'a été livré" + (f" ; {note}" if note else ""))
             return self._set_ticket_status(ticket_id, TicketStatus.DONE, "all tasks finished")
@@ -645,6 +672,12 @@ class Engine:
             new = TicketStatus.ACTIVE
         else:
             new = TicketStatus.FAILED
+            stopped = [x for x in tasks if _by_person(x)]
+            if stopped and not any(x.status == TaskStatus.FAILED for x in tasks):
+                # nothing failed: a person stopped a step and the rest waits on it. Own status, no replan, resumable.
+                new = TicketStatus.INTERRUPTED
+                return self._set_ticket_status(ticket_id, new, "step cancelled by a person, nothing failed: " +
+                                               ", ".join(x.title for x in stopped[:3]))  if t.status != new else t
         if new == TicketStatus.FAILED and t.status != TicketStatus.FAILED and self._resplit(t, tasks):
             return self.store.require(Ticket, ticket_id)
         if new == TicketStatus.FAILED and t.status != TicketStatus.FAILED and self._replan(t, tasks):
@@ -873,15 +906,75 @@ class Engine:
         self.bus.emit("ticket.nonconforming", nonconforming.reason_text(tasks)[:300], ticket_id=t.id, project_id=t.project_id,
                       data={"defects": nonconforming.defects_of(tasks)})
 
-    def retry_is_useful(self, ticket_id: str) -> tuple[bool, str]:
+    MAX_REOPENS = 3
+
+    def _quality_refused(self, package: Task) -> bool:
+        why = str(package.status_reason or "").lower()
+        return (bool(self.store.meta_get(f"nonconforme.fingerprint.{package.ticket_id}")) or "quality control" in why
+                or "contr\u00f4le qualit\u00e9" in why
+                or int(self.store.meta_get(f"packaging.recovery.attempts.{package.ticket_id}", 0) or 0) >= 1)
+
+    def retry_is_useful(self, ticket_id: str, by: str = "human") -> tuple[bool, str]:
         """A retry of a non-conforming ticket is offered only when something changed since the failure (a new version or a new
-        control state of a file); otherwise it would fail at once for the same reason."""
+        control state of a file); otherwise it would fail at once for the same reason. A person may instead reopen it from its
+        defects (a fresh review and a fresh correction cycle), at most MAX_REOPENS times."""
         want = self.store.meta_get(f"nonconforme.fingerprint.{ticket_id}")
         if not want:
             return True, ""
         if nonconforming.scope_fingerprint(self.store.find(Artifact, ticket_id=ticket_id)) != want:
             return True, ""
+        if not by.startswith("usine"):
+            done = int(self.store.meta_get(f"reopen.count.{ticket_id}", 0) or 0)
+            if done < self.MAX_REOPENS:
+                return True, f"reprise depuis les défauts : nouvelle revue puis corrections, budget remis à zéro ({self.MAX_REOPENS - done} reprise(s) restante(s))"
+            return False, f"déjà {done} reprises depuis les défauts sans que les fichiers changent : une nouvelle tentative de la même demande est proposée"
         return False, "rien n'a changé depuis l'échec : le budget de corrections est épuisé et les fichiers sont identiques"
+
+    def reopen_for_defects(self, ticket_id: str, by: str = "human") -> Task:
+        """A person asks again for a ticket whose package the quality control refused (FIG09, FIG17, FIG18: the click re-ran only the
+        package, with the same files, and failed with the same error). The ticket restarts from the defects: the refused package is
+        kept for later, a new review of the LATEST version of every file judges them, and the corrections it asks for run with a
+        fresh budget and a "change the approach" instruction. Nothing is validated by this: if the review still refuses, the ticket
+        ends non-conforming again, with the new files kept. At most MAX_REOPENS times, then RetryUseless (a new attempt is offered)."""
+        with self._lock:
+            t = self.store.require(Ticket, ticket_id)
+            tasks = self.store.find(Task, ticket_id=ticket_id)
+            packages = sorted((x for x in tasks if x.capability == "deliver.package"), key=lambda x: x.updated_at)
+            if not packages or any(x.status == TaskStatus.RUNNING for x in tasks):
+                raise GraphError("nothing to reopen: no refused package, or a step is still running")
+            package = packages[-1]
+            done = int(self.store.meta_get(f"reopen.count.{ticket_id}", 0) or 0)
+            if done >= self.MAX_REOPENS:
+                raise RetryUseless(f"retry refused: déjà {done} reprises depuis les défauts sans changement des fichiers")
+            self.store.meta_set(f"reopen.count.{ticket_id}", done + 1)
+            self.store.meta_set(f"reopen.since.{ticket_id}", now().isoformat())
+            for key in ("attempts", "reviews"):
+                self.store.meta_set(f"packaging.recovery.{key}.{ticket_id}", 0)
+            self.store.meta_set(f"packaging.recovery.covered.{ticket_id}", [])
+            self.store.meta_set(f"packaging.rearm.attempts.{ticket_id}", 0)
+            self.store.meta_set(f"nonconforme.fingerprint.{ticket_id}", None)
+            self.store.meta_set(f"packaging.recovery.spec.{ticket_id}", {
+                "title": package.title.removesuffix(" (après contrôle)"),
+                "params": dict(package.params or {}),
+                "include": list((package.params or {}).get("include") or ["app", "result"]),
+                "source_package_task": package.id,
+            })
+            with self.store.transaction():
+                for x in tasks:
+                    if x.status in (TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.PENDING, TaskStatus.READY):
+                        self._set_task(x, TaskStatus.CANCELLED,
+                                       f"reprise depuis les défauts demandée par {by} ({x.status}: {x.status_reason})"[:500])
+            review = Task(ticket_id=ticket_id, title="Revue de reprise : tous les fichiers, dernier état", capability="review.panel",
+                          params={"wide": True, "reopened": True}, priority=0, max_attempts=1, created_by="engine")
+            self.add_tasks(ticket_id, [review], created_by="engine",
+                           reason=f"reprise depuis les défauts demandée par {by} : nouvelle revue, corrections au budget remis à zéro")
+            if t.status in (TicketStatus.FAILED, TicketStatus.INTERRUPTED):
+                self._set_ticket_status(ticket_id, TicketStatus.ACTIVE, f"reprise depuis les défauts ({by})")
+            self.bus.emit("ticket.reopened_for_defects", f"reprise depuis les défauts demandée par {by} ({done + 1}/{self.MAX_REOPENS})",
+                          ticket_id=ticket_id, project_id=t.project_id,
+                          data={"review_task": review.id, "defects": nonconforming.defects_of(tasks)[:20]})
+        self.refresh(ticket_id)
+        return self.store.require(Task, package.id)
 
     MAX_PACKAGING_REARMS = 2
 

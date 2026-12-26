@@ -1,0 +1,20 @@
+id = "builtin.workflow-native"
+name = "Native workflows (the factory's own chains)"
+kind = "script"
+description = "The factory designs, runs, inspects and improves its own production chains for an objective, independent of any one tool: typed operations (picture preparation, geometry from a generator or from a silhouette, texture projection, Blender repair, inspection) provided by the factory itself, Blender or ComfyUI. Looks at the RESULT (pieces, board behind the subject, colour, silhouette against the picture, proportions), corrects the cause or changes method, and remembers which method works for which kind of request."
+[[capabilities]]
+name = "workflow.native"
+description = "Make a textured 3D model from one picture (or a front+back pair, or a 4-view sheet) with a chain the factory chooses and checks itself: it prepares the picture, picks a method (ComfyUI generators when the card is free, or a native method), colours the geometry, inspects the result and corrects or changes method until it passes. inputs.image REQUIRED (picture artifact). params.goal (default 3d.image_to_model), params.tags (e.g. [\"character\"] or [\"object\"]), params.save_as (file name). Delivers model.glb + native_workflow_report.json (status passed or best_effort with the defects left)."
+quality = 0.75
+dependencies = ["media.workflow"]
+inputs = { type = "object", required = ["image"], properties = { image = { description = "the picture of the subject" }, back = { description = "optional back picture" } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, status = { type = "string" }, quality = { type = "number" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 7200
+[execution.config]
+callable = "usine.builtins.native_workflow:run"
+check = "usine.builtins.native_workflow:check"

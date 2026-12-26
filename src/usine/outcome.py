@@ -81,6 +81,8 @@ def classify(
         return out(CANCELLED, "annulé par une personne")
     if status == "failed":
         return out(FAILED, _GENERIC_FAILED)
+    if status == "interrupted":
+        return out(IN_PROGRESS, "interrompu : une personne a annulé une étape, rien n'a échoué ; reprendre l'étape ou continuer")
     if status != "done":
         return out(IN_PROGRESS, f"statut {status}")
     produced, empty = deliverables.get("produced", 0), deliverables.get("empty", 0)

@@ -309,7 +309,7 @@ def inventory(dirs: list[Path] | None = None, settings_file: Path | None = None)
 def workflows_for_planner() -> str:
     from .. import comfy_resources as CR
 
-    ws = list_workflows()
+    ws = [w for w in list_workflows() if not (w.get("profile") or {}).get("needs_several_views")]
     if not ws:
         return ""
     lines = []
@@ -589,6 +589,7 @@ def image(ctx: RunContext) -> Result:
     ids: list[str] = []
     start_check: dict[str, Any] | None = None
     figure_check: dict[str, Any] | None = None
+    sheet_check: dict[str, Any] | None = None
     try:
         names = [cf.to_input(p, f"{ctx.task.ticket_id}_src{k}{p.suffix.lower()}") for k, p in enumerate(src, 1) if p][:3]
         for k in range(1, count + 1):
@@ -602,6 +603,8 @@ def image(ctx: RunContext) -> Result:
             files = _run()
             if count == 1 and SI.figure_guard_on(ctx, _figure_request(ctx)):  # 24/12: one figure, large (no turnaround sheet to the 3D)
                 files, figure_check = SI.figure_guard(ctx, files, _run)
+            if count == 1 and SI.sheet_guard_on(ctx):  # 26/12: the 4-view sheet is a real 2x2 grid before it goes to the multi-view 3D
+                files, sheet_check = SI.sheet_guard(ctx, files, _run)
             if count == 1 and SI.enabled(ctx, _figure_request(ctx)):  # 24/12: the starting picture of a figure is looked at before the 3D
                 files, start_check = SI.gate(ctx, files, _run, _figure_request(ctx))
             for j, f in enumerate(files):
@@ -631,6 +634,8 @@ def image(ctx: RunContext) -> Result:
         out["start_image_check"] = start_check
     if figure_check:
         out["start_figure_check"] = figure_check
+    if sheet_check:
+        out["sheet_check"] = sheet_check
     return Result(outputs=out, log=f"{len(ids)} image(s) made in ComfyUI")
 
 
@@ -808,7 +813,8 @@ def choose_again(ctx: RunContext, name: str) -> tuple[str, str | None]:
         # only a workflow that takes ONE picture and that the journal has already judged: a new one (the multi-views one, 25/12)
         # is tried by the night exploration, not by a production step that was planned with another
         judged = {r.get("workflow") for r in rows}
-        wfs = [w for w in wfs if w["name"] == name or (w["name"] in judged and sum(1 for f in w.get("fields") or [] if f.get("node") == "LoadImage") == 1)]
+        wfs = [w for w in wfs if w["name"] == name or (w["name"] in judged and sum(1 for f in w.get("fields") or [] if f.get("node") == "LoadImage") == 1
+              and not (w.get("profile") or {}).get("needs_several_views"))]
         pick = modeler.best(wfs, text, True, rows, exclude=tried)
         if not pick or pick["workflow"]["name"] == name:
             return name, None
@@ -834,9 +840,27 @@ def workflow(ctx: RunContext) -> Result:
     sent: dict[str, Any] = {}
     try:
 
+        # 26/12: a geometry-only generator (Hunyuan3D) reads a grey background as a board behind the subject and returns an uncoloured
+        # file the judge refuses: it gets the picture matted on white (wf.bridge), and its result is coloured from that same picture
+        geometry_only = False
+        prepared: list[Path] = []
+        try:
+            from ..wf import bridge as _bridge
+
+            wf_file = next(w["file"] for w in list_workflows() if w["name"] == name)
+            geometry_only = _bridge.geometry_only(json.loads(Path(wf_file).read_text(encoding="utf-8-sig")))
+        except Exception:  # noqa: BLE001 - the native preparation is an improvement, never a requirement
+            geometry_only = False
+
         def to_input(v: Any, square: bool = False) -> Any:
             p = _local_file(ctx, v)
-            if p and square:
+            if p and geometry_only:
+                try:
+                    p = _bridge.prepare_for_generator(Path(p), Path(ctx.workdir) / "prepared")
+                    prepared.append(p)
+                except Exception as e:  # noqa: BLE001
+                    ctx.log(f"picture preparation skipped ({e})")
+            elif p and square:
                 p = squared(Path(p), Path(ctx.workdir) / "carres")
             return cf.to_input(p, f"{ctx.task.ticket_id}_{p.name}") if p else v
 
@@ -895,7 +919,20 @@ def workflow(ctx: RunContext) -> Result:
                     x.startswith("result/" + Path(want).name) for x in seen):
                 fn = Path(want).name
             seen.add(fn)
+            grey = None
+            if geometry_only and prepared and f.suffix.lower() == ".glb":
+                try:
+                    coloured, rep = _bridge.colour_the_result(f, prepared[0], Path(ctx.workdir) / "coloured", prepared[1] if len(prepared) > 1 else None)
+                    ctx.log(f"{fn}: inspection {_bridge.report_json(rep)[:400]}")
+                    ctx.save_text(f"result/{Path(fn).stem}_inspection.json", _bridge.report_json(rep))
+                    if coloured != f:
+                        grey, f = f, coloured  # the coloured model is THE result (first), the grey geometry is kept beside it
+                        ctx.log(f"{fn}: geometry only -> the picture was projected on it (colour + UV)")
+                except Exception as e:  # noqa: BLE001
+                    ctx.log(f"{fn}: colouring skipped ({e})")
             ids.append(ctx.save_file(f"result/{fn}", f, kind="file").id)
+            if grey is not None:
+                ctx.save_file(f"result/{Path(fn).stem}_shape.glb", grey, kind="file")
         prog.shot_done(time.monotonic() - t0, sorted(seen))
     finally:
         C.clear_busy(ctx.task.ticket_id)

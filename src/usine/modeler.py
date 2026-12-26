@@ -101,7 +101,12 @@ def profile_of(name: str, graph: dict[str, Any], models_root: Path | None = None
             traits.append("normal_map")
         if not ({"coloured", "textured"} & set(traits)):
             traits.append("grey")
-    needs_views = len(loads) > 1 or "multiview" in name.lower()
+    # 26/12 (FIG01, GLB 121 coupe en deux): 3d_pixal3d_multi_views decoupe SON image en 4 quarts (ImageCropV2) : une vue de face seule
+    # donne un modele coupe. On le lit dans le graphe (une image chargee, coupee en 2 morceaux ou plus), pas dans le nom seul.
+    load_ids = {k for k, n in graph.items() if isinstance(n, dict) and n.get("class_type") == "LoadImage"}
+    cuts = sum(1 for n in nodes if str(n.get("class_type", "")).startswith("ImageCrop") and isinstance(n["inputs"].get("image"), list)
+               and n["inputs"]["image"] and n["inputs"]["image"][0] in load_ids and str(n.get("class_type")) == "ImageCropV2")
+    needs_views = len(loads) > 1 or bool(re.search(r"multi[_ -]?views?", name.lower())) or cuts >= 2
     models, missing = [], []
     for n in nodes:
         ct = str(n.get("class_type", ""))
@@ -147,13 +152,39 @@ def history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         detail = str(r.get("detail", ""))
         out.append({"workflow": r.get("component"), "ok": bool(r.get("ok")), "tags": [t for t in head.split(",") if t],
                     "detail": detail, "at": r.get("at", ""), "facts": _parse_facts(detail),
-                    "constraint_only": (not r.get("ok")) and bool(_BUDGET.search(detail))})
+                    "constraint_only": (not r.get("ok")) and (bool(_BUDGET.search(detail)) or _only_paperwork(detail))})
     return out
 
 
 # 24/12: a refusal for a budget written in THAT request ("the model exceeds the limit of 5000 triangles", asked for a game asset) says nothing
 # about the engine on other requests: it is kept in the journal but does not count against the workflow (a dense mesh is normal for print).
 _BUDGET = re.compile(r"limite de [\d\s.,]+ triangles|d[e\u00e9]passe[^.;]{0,50}triangles|exceeds[^.;]{0,40}triangles|trop lourd|too heavy|too many (?:triangles|polygons)", re.I)
+# 26/12: a refusal that only says a NAMED FILE is missing (esquisses.png, README...) is about the delivery, not about the 3D model: it must not count
+# against the workflow (FIG05/FIG10: 18 of 20 Trellis2 refusals were of that kind, so the journal could not tell good from bad models).
+_PAPERWORK = re.compile(r"livrable demand|named deliverable|deliverable .{0,30}(?:absent|missing)|README|manquant", re.I)
+
+
+def _only_paperwork(detail: str) -> bool:
+    parts = [p.strip() for p in re.split(r"[;\n]", detail or "") if p.strip()]
+    return bool(parts) and all(_PAPERWORK.search(p) for p in parts)
+
+
+def sheet_preferred(rows: list[dict[str, Any]], sheet: str, single: str) -> tuple[bool, str]:
+    """Learnt choice between the 4-view-sheet route and the single-image route for a 3D model, from the journal.
+    Starting knowledge (the owner, 26/12: Pixal3D multi-views beat Trellis2 on the same subjects) counts as one accepted model for the sheet
+    route; every real verdict about the MODEL counts after it (refusals about missing named files do not). A route with fewer than two real
+    verdicts is tried again before it is judged."""
+    def stats(name: str) -> tuple[int, int]:
+        mine = [r for r in rows if r.get("workflow") == name and not r.get("constraint_only")]
+        return sum(1 for r in mine if r.get("ok")), len(mine)
+    ok_s, n_s = stats(sheet)
+    ok_1, n_1 = stats(single)
+    if n_s < 2:
+        return True, f"the sheet route has {n_s} real verdict(s): tried again before being judged"
+    score_s, score_1 = (ok_s + 1) / (n_s + 2), (ok_1 + 0.5) / (n_1 + 2)
+    return score_s >= score_1, f"sheet {ok_s}/{n_s} vs single image {ok_1}/{n_1}"
+
+
 # 24/12: for a model made to be printed (resin figurine), colour and texture are not defects: the file is judged on what a print needs
 PRINT_USE = re.compile(r"imprim|printable|\bprint|r[e\u00e9]sine|resin|\bstl\b|\b3mf\b|garage kit", re.I)
 
@@ -277,8 +308,9 @@ def rank(
     rows: list[dict[str, Any]] | None = None,
     exclude: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """The usable 3D workflows for this request, best first: [{"workflow": dict, "score": float, "why": str}].
-    A workflow whose models are missing is never offered; one that needs several views only when nothing else is left."""
+    """The usable single-image 3D workflows for this request, best first: [{"workflow": dict, "score": float, "why": str}].
+    A workflow whose models are missing is never offered. A workflow needing several views (a 2x2 sheet, a front+back pair)
+    is not offered here at all: it is never a reference for one image; lines._multiview_workflow prepares its sheet first."""
     rows = history(rows or []) if rows and "workflow" not in rows[0] else (rows or [])
     tags = request_tags(request, has_image)
     out = []
@@ -286,6 +318,8 @@ def rank(
         p = w.get("profile") or {"gives": "3d" if str(w.get("name", "")).lower().startswith("3d") else "unknown", "traits": [], "available": True}
         if p["gives"] != "3d" or not p.get("available", True) or w["name"] in (exclude or set()):
             continue
+        if p.get("needs_several_views"):
+            continue  # 26/12: never a single-image workflow; _multiview_workflow adds the 4-view sheet before it
         if not any(f.get("node") == "LoadImage" and str(f.get("key", "")).endswith(".image") for f in w.get("fields") or []):
             continue
         t = set(p.get("traits") or [])
@@ -295,7 +329,6 @@ def rank(
         guess = (3.0 * ("textured" in t) + 2.0 * ("coloured" in t) - 2.0 * ("grey" in t) if colour_matters else 0.0) + 1.0 * ("uv" in t) + 0.5 * ("normal_map" in t)
         real, n_real = _measured(rows, w["name"], colour_matters)
         score = guess if real is None else (guess / (1 + n_real) + real * n_real / (1 + n_real))
-        score -= 10.0 * bool(p.get("needs_several_views"))
         exp, notes = _experience(rows, w["name"], tags, _changed_at(w))
         why = ", ".join([*sorted(t), *notes]) or "no information"
         if real is not None:
@@ -614,7 +647,7 @@ def closeups(glb: str | Path, out_png: str | Path, timeout: int = 300) -> Path |
         except (OSError, subprocess.SubprocessError):
             return None
         rows = []
-        for name in ("low", "mid", "head"):
+        for name in ("low", "mid", "head", "chin"):
             row = [Path(f"{prefix}_{name}_{i}.png") for i in range(5)]
             row = [Image.open(p).convert("RGB") for p in row if p.is_file()]
             if row:

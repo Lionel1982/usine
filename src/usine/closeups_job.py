@@ -60,3 +60,14 @@ for name, centre, scale, azimuths in rows:
         co.rotation_euler = (math.pi / 2, 0, th)
         sc.render.filepath = f"{out}_{name}_{i}.png"
         bpy.ops.render.render(write_still=True)
+# 26/12 (the owner): zone sombre sous le menton, jamais vue des quatre vues horizontales. Rangee "chin" : la tete vue d'en bas (contre-plongee).
+hc, hs = next(((c, s) for n, c, s, _ in rows if n == "head"), (0.93, 0.22))
+c = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z + hc * h))
+cam.ortho_scale = hs * h
+for i, (az, el) in enumerate(((0, -45), (40, -45), (0, -65))):
+    th, e = math.radians(az), math.radians(el)
+    d = 3 * h
+    co.location = c + Vector((d * math.cos(e) * math.sin(th), -d * math.cos(e) * math.cos(th), d * math.sin(-e) * -1))
+    co.rotation_euler = (math.pi / 2 - e, 0, th)
+    sc.render.filepath = f"{out}_chin_{i}.png"
+    bpy.ops.render.render(write_still=True)

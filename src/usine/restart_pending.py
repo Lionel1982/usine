@@ -22,6 +22,10 @@ def scan(code: Path, home: Path, started: float) -> dict | None:
     for f in code.rglob("*.py"):
         try:
             if f.stat().st_mtime > started + SLACK_S:
+                from . import hot_code
+
+                if hot_code.is_applied(str(f)):
+                    continue  # 26/12: ce module est rechargé à chaud, il n'attend pas de redémarrage
                 newer.append((f.stat().st_mtime, f.name))
         except OSError:
             continue

@@ -590,6 +590,23 @@ def _referenced_task_ids(value: Any) -> set[str]:
     return ids
 
 
+def _unknown_task_references(tasks: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
+    """A task input/param that already carries {"from_task": id} must point to a task of THIS plan.
+
+    26/12: the equerre replan wrote {"from_task": "task_01"} literally; instantiate() leaves that form alone and
+    engine.add_tasks then raised GraphError("reads outputs of unknown task task_01"). Reject it as plan feedback so
+    the planner is told to use {"from": "<key>"} and can replan instead of killing the ticket.
+    """
+    ids = {t["id"] for t in tasks}
+    out = []
+    for t in tasks:
+        refs = _referenced_task_ids(t.get("inputs")) | _referenced_task_ids(t.get("params"))
+        bad = sorted(refs - ids)
+        if bad:
+            out.append((str(t.get("title") or t.get("id")), bad))
+    return out
+
+
 def _unwired_dependencies(tasks: list[dict[str, Any]]) -> list[tuple[str, str, list[str]]]:
     """20/12 (ticket, "Comparaison visuelle concept vs 3D"): a task had depends_on pointing at the
     three tasks that made the concept art, the 3D model and the renders, yet inputs == {} -- depends_on only
@@ -1723,6 +1740,13 @@ def plan(ctx: RunContext) -> Result:
                 )
                 continue
             acceptance = ans["acceptance"]
+        bogus = _unknown_task_references(tasks)
+        if bogus:
+            feedback = ("\n\nYour plan was rejected: " + "; ".join(
+                f"task {title!r} reads unknown task id(s) {ids}" for title, ids in bogus
+            ) + ". Use a task key from this plan, as {\"from\": \"<key>\"}, not a literal from_task id. "
+                "A from_task value must be the id of a task created by this same plan.")
+            continue
         if (
             route.line in ("unknown", "code")
             and (project is None or project.contract is None)

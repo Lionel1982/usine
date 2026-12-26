@@ -4,11 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Usine</title>
-<link rel="stylesheet" href="/static/app.css?v=20261223-statuts-reussite">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("usine.theme")||"dark"}catch(e){}</script>
+<link rel="stylesheet" href="/static/app.css?v=20261225-studio-ux">
+<link rel="stylesheet" href="/static/ds.css?v=20261225-studio-ux">
+<link rel="stylesheet" href="/static/parcours.css?v=20261226-parcours">
+<link rel="stylesheet" href="/static/equipe.css?v=20261226-equipe">
+<link rel="stylesheet" href="/static/aventure.css?v=20261226-parcours">
+<link rel="stylesheet" href="/static/quartier.css?v=20261226-quartier">
 </head>
 <body>
 <div class="app-shell">
+  <aside class="sidebar" id="sidebar" aria-label="Navigation principale"></aside>
+  <div class="workspace">
   <header class="topbar">
+    <button id="side-toggle" class="top-btn" type="button" title="Réduire ou ouvrir la barre latérale" aria-label="Barre latérale">☰</button>
     <a class="brand" href="#/" title="Usine">Usine</a>
     <span class="capsule" id="top-version" title="Version de l'usine">v…</span>
     <div class="top-caps">
@@ -19,28 +28,26 @@
     <span class="top-spacer"></span>
     <button class="top-btn" id="activity-open" type="button" title="Activité récente : journal et décisions">Activité</button>
     <button class="top-search" id="search-open" type="button" title="Rechercher une production, un projet, une page (Ctrl+K)">⌘K&nbsp; Rechercher…</button>
-    <button id="lang-toggle" class="nav-lang top-lang" type="button" title="Switch the interface to English">EN</button>
     <button id="pause-top" class="top-btn" type="button">⏸ Pause</button>
     <button id="new-request" class="primary top-new" type="button">＋ Nouvelle demande</button>
     <details class="top-menu">
       <summary title="Plus d'options">⋯</summary>
       <div class="top-menu-pop">
+        <button id="lang-toggle" class="nav-lang top-lang" type="button" title="Switch the interface to English">EN</button>
         <a href="#/ordre">Ordre de la file</a>
         <a href="#/journal">Journal complet</a>
         <a href="#/projects">Projets</a>
-        <a href="#/agents">Agents</a>
+        <a href="#/fiches">Fiches des agents</a>
         <button id="restart-factory" class="nav-restart" type="button" title="Arrête l'usine puis la relance toute seule">↻ Redémarrer l'usine</button>
       </div>
     </details>
   </header>
-  <nav class="topnav" id="spaces" aria-label="Espaces de travail">
-    <a href="#/" data-space="cockpit">Cockpit</a>
-    <a href="#/tickets" data-space="productions">Productions</a>
-    <a href="#/fabrique" data-space="fabrique">Fabrique</a>
-    <a href="#/models" data-space="systeme">Système</a>
-  </nav>
+  <div class="prod-strip" id="prod-strip" aria-label="En production" hidden></div>
   <main id="main"></main>
+  </div>
 </div>
+<nav class="mobile-bar" id="mobile-bar" aria-label="Navigation"></nav>
+<div class="mobile-more" id="mobile-more" hidden></div>
 <dialog id="nr-dialog">
   <form id="form-request" method="dialog">
     <div class="spread"><h2>Nouvelle demande</h2><button type="button" class="ghost" data-close title="Fermer (Échap)">✕</button></div>
@@ -104,12 +111,26 @@
   </div>
 </div>
 <dialog id="glb-dialog">
-  <div class="glb-head"><b id="glb-title">Aperçu 3D</b><button type="button" class="ghost" id="glb-close" title="Fermer (Échap)">✕</button></div>
-  <model-viewer id="glb-viewer" camera-controls auto-rotate shadow-intensity="0.5" exposure="1" alt="Aperçu 3D du modèle"></model-viewer>
+  <div class="glb-head"><b id="glb-title">Aperçu 3D</b>
+    <div class="glb-modes" role="group" aria-label="Mode d'affichage">
+      <button type="button" class="glb-mode" data-glb-mode="complete" aria-pressed="true" title="Aperçu texturé d'origine">Complète</button>
+      <button type="button" class="glb-mode" data-glb-mode="wire" aria-pressed="false" title="Géométrie seule, en fil de fer">Fil de fer</button>
+      <button type="button" class="glb-mode" data-glb-mode="clay" aria-pressed="false" title="Argile monochrome : sans la peinture, comme une impression 3D">Argile</button>
+    </div>
+    <button type="button" class="ghost" id="glb-close" title="Fermer (Échap)">✕</button></div>
+  <div id="glb-stage"><canvas id="glb-canvas"></canvas></div>
   <div class="glb-foot"><span class="small off">Glisser pour tourner · molette pour zoomer</span><a id="glb-open" class="small" href="#" target="_blank" rel="noopener">Ouvrir le fichier →</a></div>
 </dialog>
-<script type="module" src="/static/model-viewer.min.js?v=20261226-glb-viewer"></script>
-<script src="/static/i18n.js?v=20261223-statuts-reussite"></script>
-<script src="/static/app.js?v=20261223-statuts-reussite"></script>
+<script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js"}}</script>
+<script type="module" src="/static/glbviewer.js?v=20261226-glbviewer"></script>
+<script src="/static/i18n.js?v=20261225-studio-ux"></script>
+<script src="/static/shell.js?v=20261225-studio-ux"></script>
+<script src="/static/ux.js?v=20261225-studio-ux"></script>
+<script src="/static/parcours.js?v=20261226-parcours"></script>
+<script src="/static/studios.js?v=20261226-usage"></script>
+<script src="/static/usage.js?v=20261226-usage"></script>
+<script src="/static/app.js?v=20261225-studio-ux"></script>
+<script src="/static/equipe.js?v=20261226-equipe"></script>
+<script src="/static/quartier.js?v=20261226-quartier"></script>
 </body>
 </html>

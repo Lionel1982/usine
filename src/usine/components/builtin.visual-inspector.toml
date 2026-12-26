@@ -6,6 +6,7 @@ description = "Compares a retained reference image with rendered production arti
 name = "review.visual_compare"
 description = "Compare reference concept art and rendered 3D production independently"
 quality = 0.5
+dependencies = ["media.image", "photo.scene"]
 [execution]
 # 20/12 (ticket): NOT isolated. The isolated worker (python_worker.py) gives the callable a
 # stripped-down WorkerContext with no .gate attribute; ask_json() (builtins/llm.py) always reads ctx.gate, so
@@ -19,4 +20,3 @@ adapter = "python"
 timeout_s = 600
 [execution.config]
 callable = "usine.review:visual_compare"
-
