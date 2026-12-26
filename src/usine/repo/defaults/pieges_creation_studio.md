@@ -1,0 +1,27 @@
+﻿# Pièges connus de l'usine (écrits automatiquement après des échecs résolus ; tu peux en corriger ou en supprimer)
+
+- Ne redéclare jamais une variable ou une fonction qui existe déjà dans le fichier : modifie celle qui existe (const/let deux fois au même niveau = erreur esbuild). (amorce, 29/11)
+- Dans server.js et workflows.js, ajoute les nouvelles routes AVANT la route générique app.get('*'), sinon elles ne répondent jamais. (amorce, 29/11)
+- Modifie le fichier de façon ciblée : ne réécris pas le code existant qui n'est pas demandé par la spec. (amorce, 29/11)
+- Do not redeclare a variable that already exists – reuse or modify the existing one. (U25 (simplification), 30/11)
+- Avoid using a loader without an extension; the file must be .js so esbuild does not error. (U25 (simplification), 30/11)
+- Ne redéclare pas une variable déjà déclarée (ex. `agents`, `agentIds`, `agentData`, `a_fiche`, `derniere_activite`, `usineConfPath`, `usineConf`, `usine`, `archivesDir`, `archives`). (U27 (simplification), 30/11)
+- Ne duplique pas la route `app.get('/api/agents/registre', ...)` – supprime la seconde occurrence. (U27 (simplification), 30/11)
+- Lorsque vous extrayez un segment de location.pathname, rappelez‑vous que split('/') renvoie une chaîne vide à l’index 0 ; utilisez l’indice correct pour éviter les erreurs d’« off‑by‑one ». (U26, 01/12)
+- Lors de l’ajout d’un nouveau composant, importez‑le dans le point d’entrée principal et mettez à jour la logique de routage pour qu’il soit rendu sur le chemin prévu. (U26, 01/12)
+- Ne redéclare pas une variable déjà déclarée : modifie‑la (U32 (simplification), 01/12)
+- Dans un ticket, ne créez ni ne modifiez que les fichiers explicitement autorisés ; tout autre fichier sera supprimé. (U41, 01/12)
+- Avant d'importer un composant, vérifiez qu'il n'est pas déjà importé dans le même fichier pour éviter les duplications. (U41, 01/12)
+- Quand tu corriges un fichier que tu as cree a l'essai precedent, REMPLACE son contenu : n'ajoute jamais une seconde copie du composant a la fin (erreur esbuild 'Multiple exports with the same name'). (Opus, U69, 01/12)
+- Ne simule JAMAIS une action (« Simplified: just set success ») : le composant par defaut doit faire les vrais appels fetch decrits dans le plan, meme si le test ne les verifie pas. (Opus, U105, 01/12)
+- Pas de doublon dans un switch : deux 'case' identiques cachent une valeur oubliee (ex. 'controles' sans accent). Ne copie pas quatre fois le meme bloc JSX : fais un petit composant (Liste) appele quatre fois, et supprime le code devenu inutile (ancienne fonction renderListe).
+- Avant d'appeler une fonction d'un module, assurez‑vous qu'elle est exportée et importée avec le même nom et le bon chemin. (U114, 02/12)
+- Lorsqu'on ajoute une colonne à un tableau, mettre à jour simultanément l'en-tête et les cellules correspondantes pour éviter les incohérences d'affichage. (U116, 02/12)
+- Lorsqu'un composant est introduit, l'importer explicitement et transmettre tous les props requis depuis le parent pour garantir son fonctionnement. (U116, 02/12)
+- Ne pas redeclarer `wfApi` ou `addTask` déjà déclarés dans `server.js`. (U121 (simplification), 02/12)
+- Ne pas modifier d’autres routes dans `workflows.js`. (U121 (simplification), 02/12)
+- Ne change que ce que le ticket demande : un message ou un texte voisin qui ressemble n'est pas a modifier (U122 avait change aussi le message de la chaine Figurine).
+
+- Un nouvel etat (useState) ou une nouvelle prop doit etre relie de bout en bout : le composant par defaut le PASSE a la vue (tagRecherche={tagRecherche} onTagRecherche={setTagRecherche}), sinon le champ ne fait rien. (Opus, U186, 09/12)
+- N'ecris jamais dans un commentaire un texte exige par le test (ex. // className="ui-table") : c'est refuse automatiquement ; le vrai element doit etre rendu avec les vraies donnees. (Opus, U184, 09/12)
+- Ne masque jamais une erreur d'ecriture par un repli cache (fichier temporaire, variable globale) et ne jette aucune donnee d'entree : un .glb garde TOUTES ses bufferViews, seules les images changent. (Opus, U187, 09/12)

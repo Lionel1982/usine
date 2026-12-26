@@ -1,0 +1,19 @@
+id = "builtin.media-3d-resin-figurine"
+name = "Resin figurine preparation (printable parts + validation)"
+kind = "script"
+description = "Turns a generated 3D figurine (GLB from a media.workflow task) into printable resin parts with trimesh and manifold3d in an isolated venv: drops floating fragments, repairs normals and holes (voxel rebuild as a reported last resort), scales to the printed height, builds a discreet round base fused watertight, exports STL (figure, base, assembly), 3MF and GLB, and writes a measured validation report (watertight, boundary and non-manifold edges, wall thickness, volume). CPU only, no GPU."
+[[capabilities]]
+name = "media.3d.resin_figurine"
+description = "Prepare a generated figurine for resin printing and validate it on the real mesh. inputs.glb REQUIRED. params: height_mm (total height with base, default 200), base_mm (5), base_diameter_mm (70), up ('y' for glTF). A resin figurine is MONOCHROME: the absence of colour, texture or UV map is NOT a defect; judge the sculpture (whole figure, pose, readable volumes) and the printability measured in outputs.report, never a 2D render alone. Says what stays to be verified in a slicer / physical print."
+quality = 0.7
+inputs = { type = "object", required = ["glb"], properties = { glb = { description = "the GLB artifact of the generated figurine" }, height_mm = { type = "number" } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, printable_by_mesh_checks = { type = "boolean" }, colour_expected = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.resin_figurine:prepare"
+check = "usine.builtins.resin_figurine:check"

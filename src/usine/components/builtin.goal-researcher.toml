@@ -1,0 +1,17 @@
+id = "builtin.goal-researcher"
+name = "Goal researcher"
+kind = "script"
+description = "Recherche locale ou web encadrée pour un sous-objectif : inventaire des compétences et workflows, analyse du manifeste, sources conservées comme preuve."
+
+[[capabilities]]
+name = "plan.research"
+description = "Guarded research for the meta-planner: params.operations = skills_inventory | mcp_inventory | workflows_inventory | artifact_analysis | documentation | web. Stores a research evidence artifact; never installs or integrates anything automatically."
+quality = 0.75
+
+[execution]
+adapter = "python"
+timeout_s = 180
+
+[execution.config]
+callable = "usine.meta:research_task"
+isolate_worker = false

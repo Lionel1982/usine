@@ -1,0 +1,56 @@
+[
+ {
+  "id": "M1",
+  "fichier": "src/Mobile.jsx",
+  "ancre": "",
+  "avant": "{gris ? '🎨 Afficher la couleur' : '⚪ Afficher en gris'}",
+  "apres": "🎨 Afficher la couleur",
+  "quoi": "bascule couleur/gris de la page mobile (U04/U12)",
+  "attendu": "detecte"
+ },
+ {
+  "id": "M2",
+  "fichier": "src/App.jsx",
+  "ancre": "",
+  "avant": "        {tab === 'figurines' && <section className=\"panel\"><Mobile integre /></section>}\n",
+  "apres": "",
+  "quoi": "onglet Figurines du Studio complet (U14)",
+  "attendu": "detecte"
+ },
+ {
+  "id": "M3",
+  "fichier": "projets/3d/style_photo.py",
+  "ancre": "def consigne_style",
+  "avant": "    return consigne\n",
+  "apres": "    return None\n",
+  "quoi": "consigne de style vide : la photo n'est plus stylisée (U13)",
+  "attendu": "detecte"
+ },
+ {
+  "id": "M4",
+  "fichier": "figurines.js",
+  "ancre": "app.delete('/api/figurines/:id'",
+  "avant": "return res.status(404).json({ error: 'inconnue' });",
+  "apres": "return res.status(200).json({ ok: true });",
+  "quoi": "suppression d'une figurine inconnue acceptée (U10)",
+  "attendu": "detecte"
+ },
+ {
+  "id": "M5",
+  "fichier": "projets/3d/temps_chaine.py",
+  "ancre": "",
+  "avant": "total_s = p[\"end_ts\"] - p[\"start_ts\"] if",
+  "apres": "total_s = p[\"end_ts\"] - p[\"start_ts\"] + 1 if",
+  "quoi": "durée totale de la chaîne fausse de 1 s (U11)",
+  "attendu": "detecte"
+ },
+ {
+  "id": "M6",
+  "fichier": "src/Mobile.jsx",
+  "ancre": "",
+  "avant": "if (!window.confirm('Supprimer cette création ? (définitif)')) return;",
+  "apres": "return;",
+  "quoi": "bouton Supprimer de la page mobile inopérant (U12)",
+  "attendu": "trou"
+ }
+]

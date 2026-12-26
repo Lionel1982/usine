@@ -1,0 +1,13 @@
+id = "builtin.data-profiler"
+name = "Data profiler"
+kind = "script"
+description = "Reads a CSV file: delimiter, encoding, columns, types, sample rows. No model."
+[[capabilities]]
+name = "data.profile"
+description = "Describe the structure and content of a tabular data file"
+quality = 0.9
+[execution]
+adapter = "python"
+timeout_s = 120
+[execution.config]
+callable = "usine.builtins.data:profile_csv"

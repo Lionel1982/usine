@@ -1,0 +1,19 @@
+id = "builtin.3d-refine"
+name = "Blender 3D model repair"
+kind = "script"
+description = "Repairs an EXISTING .glb 3D model in place with Blender (headless): removes stray copies and floating fragments, recomputes normals, closes small holes, smooths surface noise, adjusts head/width/height proportions, puts the model on the ground. The repaired file replaces the model only if it scores better and keeps its colour, texture and UV map; otherwise the original is returned unchanged and the result says improved=false. Needs Blender."
+[[capabilities]]
+name = "3d.refine"
+description = "Improve an already produced 3D model (GLB) by repairing its mesh instead of generating it again: stray extra copies of the subject, floating fragments, flipped normals, small holes. inputs.glb is REQUIRED (the artifact made by a media.workflow task). params.ops optional: a subset of fragments, normals, holes, smooth, proportions, ground. Cannot fix a missing colour/texture or a wrong overall shape: those need another generation or a texture projection."
+quality = 0.7
+inputs = { type = "object", required = ["glb"], properties = { glb = { description = "the GLB artifact to repair" }, ops = { type = "array", items = { type = "string" } } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, improved = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.refine3d:refine"
+check = "usine.builtins.refine3d:check"

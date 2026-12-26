@@ -1,0 +1,18 @@
+id = "builtin.planner"
+name = "Planner"
+kind = "agent"
+description = "Turns a request into a specification and a task graph, using the installed capabilities and the recipes."
+[[capabilities]]
+name = "plan.request"
+description = "Understand a free-form request and plan the work"
+quality = 0.6
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1200
+[execution.config]
+callable = "usine.builtins.planner:plan"
+check = "usine.builtins.llm:model_check"
+role = "planner"

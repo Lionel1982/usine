@@ -1,0 +1,20 @@
+id = "builtin.web-capture"
+name = "Web page capture (PNG, animated GIF)"
+kind = "script"
+description = "Captures an animated web page (HTML, SVG, CSS or JS animation) with Chromium on a deterministic timeline: a PNG still and an animated GIF of exactly seconds x fps frames, plus loop_gap (difference between the last and the first frame) to prove a loop closes."
+[[capabilities]]
+name = "export.web_capture"
+description = "Export an animated web page as a PNG capture and an animated GIF (capture frame by frame, not real time). inputs.page is REQUIRED: the html artifact or the output of the step that wrote the page, given as {\"from_task\": \"<task key>\"}. params: seconds (default 4), fps (default 24), width/height (default 800x600), formats (default [\"png\", \"gif\"]). Use this whenever the request lists a GIF or a PNG capture of a page; media.video and media.image cannot capture a page."
+quality = 0.8
+inputs = { type = "object", required = ["page"], properties = { page = { description = "the html page artifact, or the output of the software.generate step that wrote it" }, seconds = { type = "number" }, fps = { type = "integer" }, width = { type = "integer" }, height = { type = "integer" }, formats = { type = "array", items = { type = "string" } } } }
+outputs = { type = "object", required = ["frames"], properties = { frames = { type = "integer" }, png = { type = "string" }, gif = { type = "string" }, loop_gap = { type = "number" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 600
+[execution.config]
+callable = "usine.builtins.webcapture:web_capture"
+check = "usine.builtins.webcapture:check"
+isolate_worker = true

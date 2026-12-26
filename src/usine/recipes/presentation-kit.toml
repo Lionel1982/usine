@@ -1,0 +1,70 @@
+# 16/12 (owner's mission): one request, several families of components in one graph (text, image, video, assembly).
+id = "presentation-kit"
+title = "Presentation kit: texts, poster, short teaser video and a page that gathers them"
+when = "The user wants a presentation or launch kit: several kinds of content about one subject, gathered together."
+acceptance = [
+  "A page opens and shows the texts, the poster and the teaser video",
+  "The poster and the teaser show the subject asked",
+  "An interrupted production goes on without remaking the finished steps",
+]
+
+[[tasks]]
+key = "texts"
+title = "Write the texts of the kit"
+capability = "content.structured"
+inputs = { request = "{request}" }
+[tasks.params]
+save_as = "result/texts.json"
+role = "writer"
+instructions = """
+Write the texts of a presentation kit for the subject of the request.
+- title: the name of the subject; tagline: one short sentence; paragraphs: 2 or 3 short paragraphs.
+- Write these three in the language of the request.
+- image_prompt: in English, one detailed sentence describing the poster (subject, style, light), without any text in the image.
+- video_prompt: in English, one sentence saying how that poster comes to life for 5 seconds (camera and movement).
+"""
+[tasks.params.schema]
+type = "object"
+required = ["title", "tagline", "paragraphs", "image_prompt", "video_prompt"]
+[tasks.params.schema.properties.title]
+type = "string"
+[tasks.params.schema.properties.tagline]
+type = "string"
+[tasks.params.schema.properties.image_prompt]
+type = "string"
+[tasks.params.schema.properties.video_prompt]
+type = "string"
+[tasks.params.schema.properties.paragraphs]
+type = "array"
+[tasks.params.schema.properties.paragraphs.items]
+type = "string"
+
+[[tasks]]
+key = "image"
+title = "Make the poster in ComfyUI"
+capability = "media.image"
+depends_on = ["texts"]
+inputs = { prompt = { from = "texts", field = "image_prompt" } }
+params = { quality = "rapide", count = 1, format = "paysage" }
+
+[[tasks]]
+key = "video"
+title = "Animate the poster (teaser of 5 s)"
+capability = "media.video"
+depends_on = ["texts", "image"]
+inputs = { request = { from = "texts", field = "video_prompt" }, image = { from = "image" } }
+params = { quality = "rapide", seconds = 5 }
+
+[[tasks]]
+key = "page"
+title = "Gather everything on one page"
+capability = "page.assemble"
+depends_on = ["texts", "image", "video"]
+inputs = { texts = { from = "texts" }, images = { from = "image" }, video = { from = "video" } }
+
+[[tasks]]
+key = "deliver"
+title = "Package the kit"
+capability = "deliver.package"
+depends_on = ["page"]
+params = { include = ["result"] }

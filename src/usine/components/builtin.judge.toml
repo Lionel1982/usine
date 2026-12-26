@@ -1,0 +1,19 @@
+id = "builtin.judge"
+name = "Judge"
+kind = "agent"
+description = "Names the experts a production needs."
+resume = "restart"
+[[capabilities]]
+name = "review.panel"
+description = "A judge names the experts who must review what was produced"
+quality = 0.5
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1200
+[execution.config]
+callable = "usine.review:panel"
+check = "usine.builtins.llm:model_check"
+role = "planner"

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usine</title>
+<link rel="stylesheet" href="/static/app.css?v=20261223-statuts-reussite">
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <a class="brand" href="#/" title="Usine">Usine</a>
+    <span class="capsule" id="top-version" title="Version de l'usine">v…</span>
+    <div class="top-caps">
+      <span class="capsule" id="top-state" title="État du flux de l'usine"><span id="live" class="dot off"></span><span id="live-label">hors ligne</span><span id="top-pause-label"></span></span>
+      <a class="capsule capsule-gpu" id="top-gpu" href="#/chiffres" title="Charge et mémoire de la carte graphique"><span class="gpu-ring" id="top-gpu-ring" aria-hidden="true"></span><span id="top-gpu-text">CG —</span></a>
+      <a class="capsule warn" id="top-decisions" href="#/talk?tab=decider" hidden>0 décision</a>
+    </div>
+    <span class="top-spacer"></span>
+    <button class="top-btn" id="activity-open" type="button" title="Activité récente : journal et décisions">Activité</button>
+    <button class="top-search" id="search-open" type="button" title="Rechercher une production, un projet, une page (Ctrl+K)">⌘K&nbsp; Rechercher…</button>
+    <button id="lang-toggle" class="nav-lang top-lang" type="button" title="Switch the interface to English">EN</button>
+    <button id="pause-top" class="top-btn" type="button">⏸ Pause</button>
+    <button id="new-request" class="primary top-new" type="button">＋ Nouvelle demande</button>
+    <details class="top-menu">
+      <summary title="Plus d'options">⋯</summary>
+      <div class="top-menu-pop">
+        <a href="#/ordre">Ordre de la file</a>
+        <a href="#/journal">Journal complet</a>
+        <a href="#/projects">Projets</a>
+        <a href="#/agents">Agents</a>
+        <button id="restart-factory" class="nav-restart" type="button" title="Arrête l'usine puis la relance toute seule">↻ Redémarrer l'usine</button>
+      </div>
+    </details>
+  </header>
+  <nav class="topnav" id="spaces" aria-label="Espaces de travail">
+    <a href="#/" data-space="cockpit">Cockpit</a>
+    <a href="#/tickets" data-space="productions">Productions</a>
+    <a href="#/fabrique" data-space="fabrique">Fabrique</a>
+    <a href="#/models" data-space="systeme">Système</a>
+  </nav>
+  <main id="main"></main>
+</div>
+<dialog id="nr-dialog">
+  <form id="form-request" method="dialog">
+    <div class="spread"><h2>Nouvelle demande</h2><button type="button" class="ghost" data-close title="Fermer (Échap)">✕</button></div>
+    <label>Titre<input name="title" type="text" maxlength="90" required placeholder="En une phrase : ce que tu veux obtenir"></label>
+    <label>Description<textarea name="text" rows="7" placeholder="Tous les détails utiles : contenu, style, contraintes, à quoi on reconnaît que c'est réussi."></textarea></label>
+    <label>Nature de la demande<select name="kind">
+      <option value="">Non précisée</option>
+      <option value="bug">Bug : quelque chose ne marche pas comme prévu</option>
+      <option value="modification">Modification : changer ce qui existe</option>
+      <option value="nouveaute">Nouveauté : créer quelque chose</option>
+    </select></label>
+    <div class="nr-grid">
+      <label>Type (ligne de production)<select name="line">
+        <option value="">Automatique, l'usine choisit</option>
+        <option value="image">Image</option>
+        <option value="image-edit">Retouche d'une image jointe</option>
+        <option value="video">Vidéo</option>
+        <option value="model-3d">Modèle 3D / figurine</option>
+        <option value="workflow">Workflow ComfyUI (nommé dans la description)</option>
+        <option value="cards">Cartes de jeu</option>
+        <option value="data">Rapport à partir de données</option>
+        <option value="code">Code / application</option>
+      </select></label>
+      <label>Projet<select name="project_id" id="request-project"><option value="">Sans projet</option><option value="__new__">＋ Créer un nouveau projet…</option></select></label>
+      <label>Priorité (0 = avant tout)<select name="priority">
+        <option value="0">0 · avant tout</option><option value="1">1</option><option value="2">2 · urgent</option><option value="3">3</option><option value="4">4</option>
+        <option value="5" selected>5 · normal</option><option value="6">6</option><option value="7">7</option><option value="8">8 · quand possible</option><option value="9">9</option>
+      </select></label>
+    </div>
+    <div id="new-project-fields" class="new-project-fields" hidden>
+      <div class="nr-new-title">Nouveau projet associé à cette demande</div>
+      <div class="nr-grid">
+        <label>Nom du projet<input name="new_project_name" type="text" maxlength="80" placeholder="Ex. : La dernière transmission"></label>
+        <label>Description (facultatif)<input name="new_project_description" type="text" maxlength="400" placeholder="À quoi sert ce projet"></label>
+      </div>
+      <div class="small muted">Le projet est créé en même temps que la demande et reste modifiable dans « Projets ».</div>
+    </div>
+    <label>Pièces jointes (images, CSV…, 50 Mo par fichier)<input type="file" name="files" multiple></label>
+    <div id="incoming-files" class="incoming-files"></div>
+    <div class="row nr-actions"><button type="button" data-close>Annuler</button><button class="primary" type="submit">Créer la demande</button></div>
+  </form>
+</dialog>
+<dialog id="del-dialog">
+  <h2>Annuler cette demande ?</h2>
+  <p class="muted" id="del-what"></p>
+  <div class="del-choice"><button type="button" data-del="cancel">Annuler seulement</button><span class="small off">Elle reste dans la liste, marquée annulée.</span></div>
+  <div class="del-choice"><button type="button" class="danger" data-del="delete">Supprimer définitivement</button><span class="small off">La demande, ses étapes et son historique sont effacés. Impossible à retrouver.</span></div>
+  <div class="row nr-actions"><button type="button" data-del="">Ne rien faire</button></div>
+</dialog>
+<div id="activity-scrim" class="drawer-scrim" hidden></div>
+<aside id="activity-drawer" class="activity-drawer" aria-hidden="true" aria-label="Activité récente">
+  <div class="drawer-head"><div><div class="eyebrow">JOURNAL &amp; DÉCISIONS</div><h2>Activité</h2></div><button type="button" class="ghost" id="activity-close" title="Fermer">✕</button></div>
+  <div id="activity-body" class="drawer-body"></div>
+  <div class="drawer-foot"><a href="#/journal">Ouvrir le journal complet →</a></div>
+</aside>
+<div id="cmd" class="cmd" hidden role="dialog" aria-modal="true" aria-label="Recherche globale">
+  <div class="cmd-box">
+    <div class="cmd-head"><span class="cmd-ic">⌕</span><input id="cmd-input" type="search" autocomplete="off" spellcheck="false" placeholder="Rechercher une production, un projet, une page…"><button type="button" class="ghost small" id="cmd-close">Échap</button></div>
+    <div id="cmd-results" class="cmd-results" role="listbox"></div>
+    <div class="cmd-foot"><span>↑ ↓ naviguer</span><span>Entrée ouvrir</span><span>Échap fermer</span></div>
+  </div>
+</div>
+<dialog id="glb-dialog">
+  <div class="glb-head"><b id="glb-title">Aperçu 3D</b><button type="button" class="ghost" id="glb-close" title="Fermer (Échap)">✕</button></div>
+  <model-viewer id="glb-viewer" camera-controls auto-rotate shadow-intensity="0.5" exposure="1" alt="Aperçu 3D du modèle"></model-viewer>
+  <div class="glb-foot"><span class="small off">Glisser pour tourner · molette pour zoomer</span><a id="glb-open" class="small" href="#" target="_blank" rel="noopener">Ouvrir le fichier →</a></div>
+</dialog>
+<script type="module" src="/static/model-viewer.min.js?v=20261226-glb-viewer"></script>
+<script src="/static/i18n.js?v=20261223-statuts-reussite"></script>
+<script src="/static/app.js?v=20261223-statuts-reussite"></script>
+</body>
+</html>

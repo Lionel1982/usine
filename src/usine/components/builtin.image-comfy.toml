@@ -1,0 +1,17 @@
+id = "builtin.image-comfy"
+name = "ComfyUI image maker"
+kind = "agent"
+description = "Makes images in ComfyUI on the local GPU (Qwen Image, driven by the factory, not the Studio)."
+[[capabilities]]
+name = "media.image"
+description = "Produce images (PNG) from a description with ComfyUI. params: prompt (else the request), count 1-6, format carre|paysage|portrait, quality rapide|qualite; inputs.image optional (an attached image to edit). params.save_as optional: path without extension, e.g. app/assets/cat, to put the picture inside the program of the ticket."
+quality = 0.8
+[requirements]
+gpu_vram_mb = 0
+exclusive = ["comfyui"]
+[execution]
+adapter = "python"
+timeout_s = 3600
+[execution.config]
+callable = "usine.builtins.studio_media:image"
+check = "usine.builtins.studio_media:check"

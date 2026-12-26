@@ -1,0 +1,47 @@
+# 24/12 (the owner: from ONE photo a complete scene, in several styles): the photo is read once (photo.scene: elements, setting, lighting,
+# layout), then ONE picture per style is made FROM THE PHOTO with the same scene text, so a style never changes who is where.
+id = "scene-from-photo"
+title = "Complete scene from a photo, in several styles"
+when = "The user attaches ONE photo and wants the complete scene of it (not one model), in several styles."
+acceptance = [
+  "The photo was read and its elements filed (personnage-N, animal-N, objet-N, decor)",
+  "One picture per style shows the SAME scene (same elements, same placement, same lighting direction)",
+]
+
+[[tasks]]
+key = "scene"
+title = "Read the photo and keep its scene"
+capability = "photo.scene"
+inputs = { photo = "{attachment:0}" }
+params = { styles = ["photorealistic", "watercolor", "pixel art"] }
+
+[[tasks]]
+key = "style1"
+title = "Scene in the first style"
+capability = "media.image"
+depends_on = ["scene"]
+inputs = { image = "{attachment:0}", prompt = { from = "scene", field = "prompt_1" } }
+params = { quality = "qualite", count = 1, format = "paysage" }
+
+[[tasks]]
+key = "style2"
+title = "Scene in the second style"
+capability = "media.image"
+depends_on = ["style1"]
+inputs = { image = "{attachment:0}", prompt = { from = "scene", field = "prompt_2" } }
+params = { quality = "qualite", count = 1, format = "paysage" }
+
+[[tasks]]
+key = "style3"
+title = "Scene in the third style"
+capability = "media.image"
+depends_on = ["style2"]
+inputs = { image = "{attachment:0}", prompt = { from = "scene", field = "prompt_3" } }
+params = { quality = "qualite", count = 1, format = "paysage" }
+
+[[tasks]]
+key = "deliver"
+title = "Package the scene and its pictures"
+capability = "deliver.package"
+depends_on = ["style3"]
+params = { include = ["result"] }

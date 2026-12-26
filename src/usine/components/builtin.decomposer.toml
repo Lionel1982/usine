@@ -1,0 +1,18 @@
+id = "builtin.decomposer"
+name = "Decomposer"
+kind = "agent"
+description = "Splits a wide request into independent unit requests, each of which becomes its own ticket."
+[[capabilities]]
+name = "plan.decompose"
+description = "Split a request that contains several distinct results into child tickets"
+quality = 0.5
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.decompose:decompose"
+check = "usine.builtins.llm:model_check"
+role = "decomposer"

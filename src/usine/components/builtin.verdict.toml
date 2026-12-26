@@ -1,0 +1,19 @@
+id = "builtin.verdict"
+name = "Verdict"
+kind = "agent"
+description = "Checks the blockers and decides whether to make again."
+resume = "restart"
+[[capabilities]]
+name = "review.verdict"
+description = "The judge decides from the experts' opinions"
+quality = 0.5
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1200
+[execution.config]
+callable = "usine.review:verdict"
+check = "usine.builtins.llm:model_check"
+role = "planner"

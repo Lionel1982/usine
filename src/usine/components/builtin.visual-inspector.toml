@@ -1,0 +1,22 @@
+id = "builtin.visual-inspector"
+name = "Independent visual inspector"
+kind = "agent"
+description = "Compares a retained reference image with rendered production artifacts and records visible differences."
+[[capabilities]]
+name = "review.visual_compare"
+description = "Compare reference concept art and rendered 3D production independently"
+quality = 0.5
+[execution]
+# 20/12 (ticket): NOT isolated. The isolated worker (python_worker.py) gives the callable a
+# stripped-down WorkerContext with no .gate attribute; ask_json() (builtins/llm.py) always reads ctx.gate, so
+# every isolated run of this vision-model capability failed with "'WorkerContext' object has no attribute
+# 'gate'" -- caught generically by review.expert()'s except Exception, so the task still reported "succeeded"
+# with an empty, useless opinion (items: [], approved: null) instead of a real comparison. Unlike
+# software.verify (arbitrary subprocess commands, isolation is a real sandboxing need), this capability never
+# runs untrusted code: it only reads ticket artifacts and calls a model, exactly like content.structured and
+# media.image, which are not isolated either.
+adapter = "python"
+timeout_s = 600
+[execution.config]
+callable = "usine.review:visual_compare"
+

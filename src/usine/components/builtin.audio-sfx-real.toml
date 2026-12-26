@@ -1,0 +1,19 @@
+id = "builtin.audio-sfx-real"
+name = "Realistic sound effect maker (Stable Audio Open)"
+kind = "agent"
+description = "Makes a realistic sound effect or field recording (WAV) from a text description with Stable Audio Open 1.0 in ComfyUI (Stability AI Community License). Needs the graphics card: it goes through the normal queue. Checked after generation like every sound."
+[[capabilities]]
+name = "audio.sfx_real"
+description = "Produce a realistic sound effect or ambience (WAV) from any description, when the synthesised audio.sfx recipes do not cover it: an animal, a crowd, rain on a roof, a door creaking, footsteps on gravel, a market. params.description REQUIRED (English prompts work best); params.seconds 1-30 (default 8); params.seed optional. Not for speech or songs. Checked: not empty, duration close to the one asked, no silence, no clipping."
+quality = 0.65
+inputs = { type = "object", properties = { description = { type = "string" }, seconds = { type = "number" }, seed = { type = "integer" }, negative = { type = "string" } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, audio = { type = "object" }, verified = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 8000
+exclusive = ["comfyui", "ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.audio:sfx_real"
+check = "usine.builtins.audio:check_sfx_real"

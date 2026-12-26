@@ -1,0 +1,14 @@
+id = "builtin.code-measure"
+name = "Code measure"
+kind = "script"
+description = "Measures a code folder or scope: files, lines, tokens (NVIDIA nanolize tokenizer when installed), dependencies, duplication; says whether simplifying is worth it."
+[[capabilities]]
+name = "code.measure"
+description = "Measure the size, dependencies and duplication of existing code, before or after a change"
+quality = 0.9
+inputs = { type = "object", required = ["root"], properties = { root = { type = "string", description = "project folder" }, scope = { type = "array", items = { type = "string" }, description = "file globs relative to root" } } }
+[execution]
+adapter = "python"
+timeout_s = 300
+[execution.config]
+callable = "usine.simplify:measure_step"

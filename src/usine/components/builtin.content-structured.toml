@@ -1,0 +1,18 @@
+id = "builtin.content-structured"
+name = "Structured content writer"
+kind = "agent"
+description = "Produces validated JSON content from instructions and a schema given by the recipe (cards, storyboards, scripts...)."
+[[capabilities]]
+name = "content.structured"
+description = "Write structured content (JSON) following instructions and a schema"
+quality = 0.6
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.structured:structured"
+check = "usine.builtins.llm:model_check"
+role = "writer"

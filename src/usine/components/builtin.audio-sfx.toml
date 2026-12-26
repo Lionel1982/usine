@@ -1,0 +1,19 @@
+id = "builtin.audio-sfx"
+name = "Sound effect maker"
+kind = "script"
+description = "Makes a short sound effect (WAV) by synthesis, on the CPU, with no model: explosion, laser, coin, jump, hit, door, footstep, chime, alarm, wind, water drop, swoosh, thunder, error. The file is measured (not empty, duration, silence, saturation) and refused if a check fails."
+[[capabilities]]
+name = "audio.sfx"
+description = "Produce a sound effect file (WAV, mono 44.1 kHz) for a game, a video or an app from a short description in French or English (e.g. 'explosion', 'bruit de pas', 'piece ramassee'). params.description or params.kind (one of explosion, laser, coin, jump, hit, door, footstep, chime, alarm, wind, water, swoosh, thunder, error); params.seconds optional; params.seed optional. Synthesised effects only: not a realistic recording of a specific thing; a description matching no recipe is refused with the list."
+quality = 0.6
+inputs = { type = "object", properties = { description = { type = "string" }, kind = { type = "string" }, seconds = { type = "number" }, seed = { type = "integer" } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, audio = { type = "object" }, verified = { type = "boolean" }, recipe = { type = "string" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 300
+[execution.config]
+callable = "usine.builtins.audio:sfx"
+check = "usine.builtins.audio:check_basic"

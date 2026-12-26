@@ -1,0 +1,19 @@
+id = "builtin.3d-print-check"
+name = "3D printability checker"
+kind = "script"
+description = "Measures whether a 3D mesh is printable, independently of whatever generated it: watertightness, open and non-manifold edges (trimesh + manifold3d), orientation and volume sign, overall size and scale against an expected height, minimum wall thickness (ray sampling), floating components. Read-only: the mesh is never modified. CPU only, isolated environment."
+[[capabilities]]
+name = "3d.print.check"
+description = "Check an existing mesh for printability and return a verdict with one line per check (rapport.md/json). Use it to judge ANY generated or hand-made 3D file, before or after repair. inputs.mesh is REQUIRED (.glb/.stl/.obj/.3mf/.ply artifact or path). params.height_mm optional expected height (2% tolerance), params.min_wall_mm optional (default 0.8). Does not modify the mesh; use 3d.print.prepare to repair. Wire the mesh from the task that makes it: inputs.mesh = {\"from_task\": \"<id of that task>\"} (a file name written by hand does not exist). params.expect_extents_mm = [x, y, z] (requested overall size in mm, any order, tolerance params.tol_mm default 0.5) makes the verdict compare the exported file with the requested dimensions, so an object of another shape or scale never passes."
+quality = 0.85
+inputs = { type = "object", required = ["mesh"], properties = { mesh = { description = "mesh artifact or path to check" }, height_mm = { type = "number" }, expect_extents_mm = { type = "array", items = { type = "number" } }, min_wall_mm = { type = "number" } } }
+outputs = { type = "object", required = ["files", "printable"], properties = { files = { type = "array", items = { type = "string" } }, printable = { type = "boolean" }, failed = { type = "array", items = { type = "string" } }, warnings = { type = "array", items = { type = "string" } } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.print3d:verify"
+check = "usine.builtins.print3d:check"

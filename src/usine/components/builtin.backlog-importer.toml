@@ -1,0 +1,13 @@
+id = "builtin.backlog-importer"
+name = "Backlog importer"
+kind = "script"
+description = "Imports approved items of the shared backlog file as platform tickets. Dry run by default; a real import needs a human decision unless the project setting backlog.auto_import is true."
+[[capabilities]]
+name = "backlog.import"
+description = "Preview or import approved backlog items of one application as tickets (dry run by default)"
+quality = 0.9
+[execution]
+adapter = "python"
+timeout_s = 120
+[execution.config]
+callable = "usine.builtins.backlog:import_backlog"

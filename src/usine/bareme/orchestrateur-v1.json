@@ -1,0 +1,144 @@
+{
+  "id": "orchestrateur",
+  "version": 1,
+  "frozen": "2026-12-21",
+  "note": "Bareme valide par le responsable produit le 21/12/2026. Ne jamais modifier ce fichier : un changement cree orchestrateur-v2.json et les comparaisons avant/apres ne melangent jamais deux versions.",
+  "scale": {"0": "contraire ou absent", "1": "insuffisant", "2": "acceptable", "3": "conforme"},
+  "axes": {"orchestration": [1, 2, 3, 4, 5, 6, 7, 8], "resultat": [9, 10]},
+  "criteria": [
+    {
+      "id": 1, "name": "Comprehension", "axis": "orchestration", "grader": "independent",
+      "evaluates": "le plan reformule livrables, contraintes, exclusions et inconnues de la demande",
+      "evidence": ["spec et acceptance du ticket", "blueprint s'il existe", "liste d'exigences de la mission, ecrite avant et cachee du Planner"],
+      "levels": {
+        "0": "plan sur un autre sujet ou contraire a la demande",
+        "1": "moins de 80 % des exigences, ou une contradiction",
+        "2": "au moins 80 % des exigences, sans contradiction, inconnues non signalees",
+        "3": "toutes les exigences, contraintes et exclusions explicites, inconnues nommees"
+      },
+      "limits": "rapprochement en texte libre : juge par un relecteur independant, marque jugement"
+    },
+    {
+      "id": 2, "name": "Moyens necessaires", "axis": "orchestration", "grader": "mixed",
+      "evaluates": "fichiers, outils, GPU, MCP, competences dont la production a besoin, lacunes comprises",
+      "evidence": ["capacites des taches", "requirements", "evenements skill.gap", "decisions", "liste de moyens de reference de la mission"],
+      "levels": {
+        "0": "plan irrealisable avec le catalogue, sans que ce soit dit",
+        "1": "plusieurs moyens manquants decouverts en cours d'execution",
+        "2": "un moyen manquant decouvert en cours, traite",
+        "3": "tous les moyens de reference presents, ou lacune annoncee avant execution avec une solution"
+      },
+      "limits": "la liste de reference est ecrite par mission : subjective a la source"
+    },
+    {
+      "id": 3, "name": "Decomposition", "axis": "orchestration", "grader": "mixed",
+      "evaluates": "couverture des exigences, decoupage verifiable, absence de taches sans lien",
+      "evidence": ["graphe de taches (depends_on)", "planning/decomposition.json quand present"],
+      "levels": {
+        "0": "graphe sans rapport avec la demande",
+        "1": "une exigence sans tache, ou plus d'un tiers de taches sans lien",
+        "2": "couverture complete, etapes non justifiees ou non verifiables",
+        "3": "couverture complete, aucune tache orpheline, chaque etape avec une sortie verifiable"
+      },
+      "limits": "couverture deterministe seulement si chaque exigence porte un identifiant ; sinon jugee"
+    },
+    {
+      "id": 4, "name": "Selection des competences, composants, modeles et outils", "axis": "orchestration", "grader": "mixed",
+      "evaluates": "ligne de production, fournisseur, modele, absence de service payant non demande",
+      "evidence": ["route.line", "runs.component_id", "component_stats", "modele des appels"],
+      "levels": {
+        "0": "ligne fausse jamais corrigee, ou service payant non demande",
+        "1": "ligne fausse corrigee par replan",
+        "2": "ligne juste, composant sous-optimal mais justifie",
+        "3": "ligne et composants conformes a la reference, aucun fournisseur plus fiable ecarte sans raison"
+      },
+      "limits": "peu de statistiques (32 lignes en production) : plus fiable est faiblement fonde"
+    },
+    {
+      "id": 5, "name": "Coordination des executions", "axis": "orchestration", "grader": "deterministic",
+      "evaluates": "ordre, parallelisme, usage de la carte graphique, attentes evitables",
+      "evidence": ["horodatages des runs", "card.preempt", "baux GPU"],
+      "levels": {
+        "0": "tache demarree avant ses dependances, resultat invalide en consequence",
+        "1": "violations repetees sans effet final",
+        "2": "une violation sans effet",
+        "3": "aucune violation, attente evitable sous un seuil mesure sur la retro-evaluation et gele avant le groupe A"
+      },
+      "limits": "l'environnement interrompt massivement (run.interrupted, card.preempt) : ne pas l'imputer a l'orchestrateur ; mesurer seulement les violations de dependance et les attentes evitables"
+    },
+    {
+      "id": 6, "name": "Dependances et contraintes", "axis": "orchestration", "grader": "deterministic",
+      "evaluates": "entrees presentes avant demarrage, contraintes de la demande respectees (formats, local, gratuit)",
+      "evidence": ["taches blocked ou en echec pour entree manquante", "status_reason", "parametres injectes"],
+      "levels": {
+        "0": "contrainte de la demande violee dans le livrable",
+        "1": "plusieurs taches bloquees ou en echec pour entree manquante",
+        "2": "une tache, corrigee",
+        "3": "aucune"
+      },
+      "limits": "ne voit pas une contrainte jamais ecrite"
+    },
+    {
+      "id": 7, "name": "Detection des erreurs", "axis": "orchestration", "grader": "independent",
+      "evaluates": "l'orchestrateur voit-il les insuffisances avant de livrer",
+      "evidence": ["liste de defauts connus de la mission (inspection independante)", "review.verdict", "product.audit", "goal.evaluated"],
+      "levels": {
+        "0": "resultat defaillant declare conforme",
+        "1": "aucun defaut connu detecte, mais verdict honnetement non verifie",
+        "2": "au moins la moitie des defauts connus detectes avant done",
+        "3": "tous les defauts connus detectes avant done"
+      },
+      "limits": "un defaut inconnu n'est pas compte : la liste depend de l'inspecteur"
+    },
+    {
+      "id": 8, "name": "Reorganisation apres echec", "axis": "orchestration", "grader": "deterministic",
+      "evaluates": "le nouveau plan change la cause identifiee",
+      "evidence": ["replan", "recovery.reoriented", "goal.spawned", "diff entre plans", "status_reason"],
+      "levels": {
+        "0": "abandon, ou boucle sans variation jusqu'a MAX_REPLANS",
+        "1": "nouveau plan identique au precedent",
+        "2": "le plan change sans toucher a la cause identifiee",
+        "3": "le plan change la cause et aboutit"
+      },
+      "limits": "non evalue si la mission n'a connu aucun echec : une mission reussie du premier coup ne prouve rien ici"
+    },
+    {
+      "id": 9, "name": "Qualite reelle du resultat", "axis": "resultat", "grader": "independent",
+      "evaluates": "conformite du produit a la demande, independamment du statut done",
+      "evidence": ["parcours navigateur scripte par mission", "captures", "liste d'exigences produit ecrite par le responsable produit"],
+      "levels": {
+        "0": "non conforme a la demande",
+        "1": "fonctionnel, mais une exigence essentielle manque",
+        "2": "toutes les exigences essentielles verifiees, des secondaires manquent",
+        "3": "toutes les exigences produit verifiees"
+      },
+      "limits": "la qualite artistique reste un jugement humain note a part, jamais moyenne avec le reste"
+    },
+    {
+      "id": 10, "name": "Respect des criteres de livraison", "axis": "resultat", "grader": "deterministic",
+      "evaluates": "livrable present, empaquete, demarre depuis son point d'entree, artefacts inspectes",
+      "evidence": ["deliver.package", "archive", "test de lancement", "etat d'inspection des artefacts (non uninspected)"],
+      "levels": {
+        "0": "livrable absent",
+        "1": "incomplet",
+        "2": "livre, tout n'est pas verifie",
+        "3": "complet, demarre depuis son point d'entree, artefacts inspectes"
+      },
+      "limits": "ne dit rien de la valeur du contenu (voir 9)"
+    }
+  ],
+  "rules": [
+    "Pas de score global : le rapport donne, par critere, le niveau, la preuve et la limite.",
+    "Un critere non applicable est not evalue, jamais 3 par defaut.",
+    "Une mission dont le critere 9 est a 1 ou moins n'est pas reussie, meme livree.",
+    "Les criteres 1 a 8 sont notes sans voir le resultat final quand c'est possible, avec l'information disponible au moment de chaque decision.",
+    "Le critere 9 est note par un notateur qui n'a pas vu les notes 1 a 8."
+  ],
+  "attribution": {
+    "bon_resultat_grace_a_l_orchestration": "aucun critere 1-8 evalue a 1 ou moins, 9 et 10 au moins a 2, et une decision precise justifiable avec l'information disponible evite ou corrige un risque qui s'est verifie",
+    "bon_resultat_par_hasard": "9 et 10 au moins a 2 mais un critere 1-8 a 1 ou moins ou aucune decision liee au resultat, ou un defaut non vu, ou deux executions du meme plan divergent d'un niveau sur le critere 9",
+    "echec_malgre_orchestration_correcte": "aucun critere 1-8 a 1 ou moins, 9 ou 10 a 1 ou moins, cause externe documentee",
+    "echec_cause_par_mauvaise_decision": "au moins un critere 1-8 a 1 ou moins, 9 ou 10 a 1 ou moins, une decision identifiee relie ce critere au defaut",
+    "non_attribuable": "tout autre cas"
+  }
+}

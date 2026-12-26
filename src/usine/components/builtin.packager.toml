@@ -1,0 +1,13 @@
+id = "builtin.packager"
+name = "Packager"
+kind = "script"
+description = "Bundles the latest version of the result files into a versioned delivery and exports it."
+[[capabilities]]
+name = "deliver.package"
+description = "Package the final result of a ticket into a versioned delivery"
+quality = 0.95
+[execution]
+adapter = "python"
+timeout_s = 300
+[execution.config]
+callable = "usine.builtins.deliver:package"

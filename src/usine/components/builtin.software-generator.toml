@@ -1,0 +1,18 @@
+id = "builtin.software-generator"
+name = "Software generator"
+kind = "agent"
+description = "Writes a small complete project (code, tests, README) as whole files."
+[[capabilities]]
+name = "software.generate"
+description = "Write a small complete software project with tests from a specification"
+quality = 0.5
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.software:generate"
+check = "usine.builtins.llm:model_check"
+role = "coder"

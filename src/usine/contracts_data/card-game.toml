@@ -1,0 +1,4 @@
+# A card game: list the cards and run bot-versus-bot simulations with statistics.
+name = "card-game"
+extends = ["software"]
+required = ["game.cards", "game.simulate"]

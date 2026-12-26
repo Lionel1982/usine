@@ -1,0 +1,18 @@
+id = "builtin.page-assembler"
+name = "Page assembler"
+kind = "script"
+description = "Assembles one HTML page from the texts, images and video of earlier steps (no model)."
+resume = "restart"
+[[capabilities]]
+name = "page.assemble"
+description = "Put texts, images and a video already made into one HTML page. inputs: texts (title, tagline, paragraphs), images, video (outputs of earlier steps)."
+quality = 0.9
+[capabilities.inputs]
+required = ["texts"]
+[capabilities.outputs]
+required = ["page"]
+[execution]
+adapter = "python"
+timeout_s = 120
+[execution.config]
+callable = "usine.builtins.kit:page"

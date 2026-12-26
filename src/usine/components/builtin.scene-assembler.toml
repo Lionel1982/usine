@@ -1,0 +1,18 @@
+id = "builtin.scene-assembler"
+name = "Scene assembler (3D)"
+kind = "script"
+description = "Places finished 3D models of a photo's elements where the photo shows them, in one GLB (Blender, no model)."
+resume = "restart"
+[[capabilities]]
+name = "scene.assemble3d"
+description = "Place finished 3D models of a scene's elements (inputs.models {personnage-1: glb...}) where the photo shows them, in ONE GLB with a ground plane. inputs: scene (scene.json of photo.scene), models."
+quality = 0.5
+[capabilities.inputs]
+required = ["scene"]
+[capabilities.outputs]
+required = ["glb"]
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.scenes:assemble3d"

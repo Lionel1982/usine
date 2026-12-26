@@ -1,0 +1,14 @@
+id = "builtin.software-tester"
+name = "Test runner"
+kind = "script"
+description = "Runs a project's pytest suite in an isolated copy; schedules repair rounds on failure."
+[[capabilities]]
+name = "software.test"
+description = "Run the automated tests of a software project"
+quality = 0.9
+[execution]
+adapter = "python"
+timeout_s = 600
+[execution.config]
+callable = "usine.builtins.software:test"
+check = "usine.builtins.software:pytest_available"

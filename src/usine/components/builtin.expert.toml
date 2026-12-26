@@ -1,0 +1,19 @@
+id = "builtin.expert"
+name = "Expert"
+kind = "agent"
+description = "Gives one argued opinion on a production."
+resume = "restart"
+[[capabilities]]
+name = "review.expert"
+description = "One expert gives an opinion: blockers, improvements, suggestions"
+quality = 0.5
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1200
+[execution.config]
+callable = "usine.review:expert"
+check = "usine.builtins.llm:model_check"
+role = "planner"

@@ -1,0 +1,17 @@
+id = "builtin.tela-video"
+name = "Tela video engine (optional, licence-gated)"
+kind = "script"
+description = "Optional Tela (sfumato-ai/tela) provider for media.video: local GPU video through the tela CLI. Off until tela is installed and the operator attests that a licence covers the chosen weights for their territory; MiniMax-H3 weights are not licensed in the EU. The connector never installs Tela or downloads weights and always passes --offline."
+[[capabilities]]
+name = "media.video"
+description = "Produce an MP4 with the optional local Tela engine. params.prompt (else inputs.request), params.seconds or params.frames, params.size (WxH, e.g. 1344x768) or params.format carre|paysage|portrait, optional params.seed, params.checkpoint, params.preset, params.audio and params.first_frame (or inputs.image). Requires the tela binary and an operator licence attestation (USINE_TELA_LICENSE_OK=1, <home>/tela.json or <home>/tela_license.json). Runs tela render --offline. Optional local options (checkpoint, text_encoder, vram_budget, spill_dir, quant, args, models, bin) come from <home>/tela.json or USINE_TELA_* env."
+quality = 0.65
+[requirements]
+gpu_vram_mb = 6000  # budget réel du connecteur : tela.json vram_budget=6gb (Tela streame le reste)
+exclusive = ["tela"]
+[execution]
+adapter = "python"
+timeout_s = 14400
+[execution.config]
+callable = "usine.builtins.tela:video"
+check = "usine.builtins.tela:check"

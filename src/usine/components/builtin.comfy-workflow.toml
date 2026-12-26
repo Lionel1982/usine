@@ -1,0 +1,17 @@
+id = "builtin.comfy-workflow"
+name = "the owner's ComfyUI workflows"
+kind = "agent"
+description = "Runs one of the ComfyUI workflows of the owner (projets/comfy, ComfyUI workflows folder) in ComfyUI with chosen values, and keeps every file it produces."
+[[capabilities]]
+name = "media.workflow"
+description = "Run one of the owner's saved ComfyUI workflows (3D model from an image, image edit, video...). params.workflow = its name, params.values = {\"<node>.<field>\": value}. The list of workflows is given to the planner."
+quality = 0.85
+[requirements]
+gpu_vram_mb = 0
+exclusive = ["comfyui"]
+[execution]
+adapter = "python"
+timeout_s = 7200
+[execution.config]
+callable = "usine.builtins.studio_media:workflow"
+check = "usine.builtins.studio_media:check"

@@ -1,0 +1,39 @@
+# A game or small application used in a browser (16/12: « un mini jeu » had no recipe and ended as a data description).
+
+id = "web-app"
+title = "Small game or application used in a web browser"
+when = "The user wants a game, a tool or a page to use in a web browser (HTML/CSS/JavaScript), with no data file and no existing project."
+acceptance = [
+  "Opening index.html in a browser shows the application and it can be used to the end",
+  "Automated tests of the logic pass",
+  "A README explains how to open it",
+]
+
+[[tasks]]
+key = "build"
+title = "Write the application and its tests"
+capability = "software.generate"
+inputs = { request = "{request}" }
+[tasks.params]
+project = "app"
+model = "qwen3-coder:30b"  # 16/12: gpt-oss answered a whole game with 370 tokens and no test
+constraints = """
+- Plain HTML, CSS and JavaScript: no framework, no package to install, no network.
+- index.html at the root, usable by double-click: load scripts with classic <script src> tags, not ES modules.
+- The rules (no DOM) live in logic.js, which ends with: if (typeof module !== 'undefined') module.exports = {...};
+"""
+tests = "- Include tests in tests/logic.test.js, run by `node --test`: const test = require('node:test'); const assert = require('node:assert'); const logic = require('../logic.js'). At least 3 assertions on real values."
+
+[[tasks]]
+key = "test"
+title = "Run the tests"
+capability = "software.test"
+depends_on = ["build"]
+params = { project = "app", max_rounds = 3, command = ["node", "--test"] }
+
+[[tasks]]
+key = "deliver"
+title = "Package the result"
+capability = "deliver.package"
+depends_on = ["test"]
+params = { include = ["app", "result"] }

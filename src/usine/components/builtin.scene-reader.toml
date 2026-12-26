@@ -1,0 +1,18 @@
+id = "builtin.scene-reader"
+name = "Scene reader"
+kind = "script"
+description = "Reads a photo on the owner's terms (comment, marks), cuts characters/animals/objects into folders, keeps the scene for several styles."
+resume = "restart"
+[[capabilities]]
+name = "photo.scene"
+description = "From ONE photo: deep analysis (cut into personnage-N, animal-N, objet-N, decor with a fiche each, remembered by the project) and a scene description reusable in several styles. inputs: photo (attachment), mode one_shot|deep, comment, focus, focus_notes, styles. one_shot analyses nothing. Outputs scene (scene.json) and variants (variants.json: one {style, prompt, seed, references} per style). To get one picture per style, run media.image once per variant with inputs.image = the photo and params.prompt = the variant prompt (same scene, only the style changes). For a 3D scene: model each element crop alone (media.workflow / 3d.refine), then scene.assemble3d."
+quality = 0.5
+[capabilities.inputs]
+required = ["photo"]
+[capabilities.outputs]
+required = ["mode"]
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.scenes:read"

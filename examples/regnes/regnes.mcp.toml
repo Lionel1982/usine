@@ -1,0 +1,30 @@
+# Copy this file into <USINE_HOME>/components/ and adjust the two paths.
+id = "mcp.regnes"
+name = "Règnes (MCP)"
+kind = "mcp_server"
+description = "Rules, cards, tests and bot simulations of the Règnes card game. Experiments always run on a copy."
+[[capabilities]]
+name = "game.rules"
+description = "The formal rules of the game"
+quality = 0.95
+[[capabilities]]
+name = "game.cards"
+description = "All existing cards of the game, as JSON"
+quality = 0.95
+[[capabilities]]
+name = "game.test"
+description = "Run the game's automated tests, optionally on modified files"
+quality = 0.9
+[[capabilities]]
+name = "game.simulate"
+description = "Bot-vs-bot simulation: win rates by school and strategy, optionally on modified files"
+quality = 0.9
+[requirements]
+cpu_slots = 2
+[execution]
+adapter = "mcp"
+timeout_s = 1800
+[execution.config]
+command = ["python", "<USINE_ROOT>/examples/regnes/regnes_mcp.py"]
+env = { REGNES_ROOT = "<WORKDIR>/regnes" }
+tools = { "game.rules" = "get_rules", "game.cards" = "list_cards", "game.test" = "run_tests", "game.simulate" = "simulate" }

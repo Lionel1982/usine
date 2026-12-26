@@ -1,0 +1,59 @@
+# A recipe describes a type of RESULT, not a tool. The planner picks it when the request matches,
+# then the orchestrator chooses components for each capability. Add a recipe = add a result type.
+
+id = "python-data-app"
+title = "Small Python program built around a data file"
+when = "The user provides a data file (CSV) and wants a program, a report or a dashboard produced from it, possibly re-run on new files."
+acceptance = [
+  "The program runs on the user's file with one command and produces the expected output",
+  "Automated tests pass",
+  "A README explains how to use it with a new file",
+]
+
+[[tasks]]
+key = "profile"
+title = "Understand the data file"
+capability = "data.profile"
+inputs = { file = "{attachment:0}" }
+
+[[tasks]]
+key = "build"
+title = "Write the program and its tests"
+capability = "software.generate"
+depends_on = ["profile"]
+inputs = { request = "{request}", data_profile = { from = "profile" } }
+[tasks.params]
+project = "app"
+constraints = """
+- Python 3.11+, standard library only (no pandas, no matplotlib, no network): it must run anywhere.
+- Entry point app.py, usable as: python app.py <input.csv> --out <folder>
+- Output: <folder>/dashboard.html, a single self-contained HTML file. Charts are inline SVG drawn by the program.
+- Re-running on a new file must work (the daily import case); keep a history if the request asks for it.
+- Read the CSV with the delimiter and encoding given in data_profile.
+"""
+
+[[tasks]]
+key = "test"
+title = "Run the tests"
+capability = "software.test"
+depends_on = ["build"]
+params = { project = "app", max_rounds = 3 }
+
+[[tasks]]
+key = "verify"
+title = "Run the program on the real file"
+capability = "software.verify"
+depends_on = ["test"]
+inputs = { sample_file = "{attachment:0}" }
+[tasks.params]
+project = "app"
+max_rounds = 3
+command = ["{python}", "app.py", "{sample_file}", "--out", "{out}"]
+expect = { "dashboard.html" = ["<svg", "</html>"] }
+
+[[tasks]]
+key = "deliver"
+title = "Package the result"
+capability = "deliver.package"
+depends_on = ["verify"]
+params = { include = ["app", "result"] }

@@ -1,0 +1,19 @@
+id = "builtin.audio-inspector"
+name = "Sound inspector"
+kind = "script"
+description = "Measures an existing sound file (duration, peak, loudness, silence, clipping) and lists what is wrong with it for its kind (sfx, voice, music)."
+[[capabilities]]
+name = "audio.inspect"
+description = "Check a sound file produced by anything (video soundtrack, game asset, generated music): inputs.file is an artifact id or a path; params.kind sfx|voice|music (default music); params.expected_s optional. Returns the measures, the list of problems and ok."
+quality = 0.8
+inputs = { type = "object", required = ["file"], properties = { file = { type = "string" }, kind = { type = "string" }, expected_s = { type = "number" } } }
+outputs = { type = "object", required = ["ok"], properties = { audio = { type = "object" }, problems = { type = "array", items = { type = "string" } }, ok = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 300
+[execution.config]
+callable = "usine.builtins.audio:inspect"
+check = "usine.builtins.audio:check_basic"

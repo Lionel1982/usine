@@ -1,0 +1,19 @@
+id = "builtin.3d-print-prepare"
+name = "3D print preparation (check, repair, STL/3MF export, conformity report)"
+kind = "script"
+description = "Makes an existing 3D mesh (GLB, STL, OBJ, 3MF, PLY) ready for FDM/resin printing and PROVES it: independent measurements on the written files (watertight, non-manifold edges, normals, volume sign, size and scale, minimum wall thickness, floating parts), repair by candidates (trimesh clean-up, pymeshfix per part, voxel rebuild) accepted only if the result stays close to the original surface, then STL (binary) and 3MF export re-read and re-measured, plus a Markdown/JSON conformity report. Runs on the CPU in an isolated environment (<WORKDIR>). It never changes the artistic shape beyond a measured tolerance: if no repair is watertight AND faithful, the original is returned and the report says so."
+[[capabilities]]
+name = "3d.print.prepare"
+description = "Prepare a 3D mesh for printing: repair it, scale it to inputs/params height_mm if given, put it on the plate, export objet.stl + objet.3mf and a conformity report (rapport.md/json) whose verdict comes from measurements of the exported files. inputs.mesh is REQUIRED (the artifact of a 3D generation task or a path to .glb/.stl/.obj/.3mf/.ply). params.height_mm optional (final height in mm), params.min_wall_mm optional (default 0.8). Output printable=false lists which checks failed; it does not validate a physical print or a slicer opening. Wire the mesh from the task that makes it: inputs.mesh = {\"from_task\": \"<id of that task>\"} (a file name written by hand does not exist). params.expect_extents_mm = [x, y, z] (requested overall size in mm, any order, tolerance params.tol_mm default 0.5) makes the verdict compare the exported file with the requested dimensions, so an object of another shape or scale never passes."
+quality = 0.8
+inputs = { type = "object", required = ["mesh"], properties = { mesh = { description = "mesh artifact or path to prepare" }, height_mm = { type = "number" }, expect_extents_mm = { type = "array", items = { type = "number" } }, min_wall_mm = { type = "number" } } }
+outputs = { type = "object", required = ["files", "printable"], properties = { files = { type = "array", items = { type = "string" } }, printable = { type = "boolean" }, failed = { type = "array", items = { type = "string" } }, warnings = { type = "array", items = { type = "string" } }, method = { type = "string" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.print3d:prepare"
+check = "usine.builtins.print3d:check"

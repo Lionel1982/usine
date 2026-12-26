@@ -1,0 +1,22 @@
+# 14/12 (the owner: « quand on demande une image il faut utiliser ces capacités »): an image is made in ComfyUI by the factory itself (never through the Studio).
+id = "image"
+title = "Image(s) made with ComfyUI"
+when = "The user wants one or several images, an illustration, a drawing, a picture, a poster, a character design: a still image, not code."
+acceptance = [
+  "The PNG image(s) show what was asked",
+  "The number of images asked is delivered",
+]
+
+[[tasks]]
+key = "image"
+title = "Make the image(s) in ComfyUI"
+capability = "media.image"
+inputs = { request = "{request}" }
+params = { quality = "qualite", count = 1 }
+
+[[tasks]]
+key = "deliver"
+title = "Package the image(s)"
+capability = "deliver.package"
+depends_on = ["image"]
+params = { include = ["result"] }

@@ -1,0 +1,13 @@
+id = "builtin.project-import"
+name = "Project import"
+kind = "script"
+description = "Copies chosen files of a configured project into the ticket, as versioned artifacts."
+[[capabilities]]
+name = "project.import"
+description = "Bring files of an existing project into the work, versioned"
+quality = 0.95
+[execution]
+adapter = "python"
+timeout_s = 120
+[execution.config]
+callable = "usine.builtins.project:import_files"

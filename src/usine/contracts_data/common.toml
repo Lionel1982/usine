@@ -1,0 +1,5 @@
+# Capability family applied to every project whose contract sets a kind.
+name = "common"
+extends = []
+required = ["context.rules", "project.info"]
+health_check = "project.info"

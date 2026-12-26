@@ -1,0 +1,15 @@
+id = "builtin.project-apply"
+name = "Project apply"
+kind = "script"
+description = "Writes the result back into the project folder after zipping the files it replaces. Asks first."
+permission = "red"
+scopes = ["fs:write:project"]
+[[capabilities]]
+name = "project.apply"
+description = "Integrate the result into the real project folder"
+quality = 0.95
+[execution]
+adapter = "python"
+timeout_s = 120
+[execution.config]
+callable = "usine.builtins.project:apply_files"

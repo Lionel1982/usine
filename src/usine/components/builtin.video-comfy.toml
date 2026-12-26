@@ -1,0 +1,19 @@
+id = "builtin.video-comfy"
+name = "ComfyUI video maker"
+kind = "agent"
+description = "Makes a short animated video in ComfyUI (driven by the factory, not the Studio): storyboard, one image and one 5-second animation (Wan 2.2) per shot, joined into an MP4."
+resume = "checkpoint"
+[[capabilities]]
+name = "media.video"
+description = "Produce a video file (MP4) from a description or a storyboard: shots of 5 s made in ComfyUI (Qwen image then Wan 2.2 animation), joined. inputs.storyboard optional (from a content.structured task); params.seconds optional (else read from the request)."
+quality = 0.7
+[requirements]
+gpu_vram_mb = 0
+exclusive = ["comfyui"]
+[execution]
+adapter = "python"
+timeout_s = 36000
+[execution.config]
+callable = "usine.builtins.video:video"
+check = "usine.builtins.video:check"
+role = "writer"

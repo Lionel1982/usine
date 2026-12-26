@@ -1,0 +1,28 @@
+{
+  "name": "usine-platform",
+  "version": "1.0.0",
+  "description": "**From an idea to a finished result.**",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "example": "examples",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/usine-plateforme.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/OWNER/usine-plateforme/issues"
+  },
+  "homepage": "https://github.com/OWNER/usine-plateforme#readme",
+  "dependencies": {
+    "cytoscape": "^3.35.1",
+    "cytoscape-fcose": "^2.2.0"
+  }
+}

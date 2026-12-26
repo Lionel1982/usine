@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "usine"
+version = "0.1.0.dev0"
+description = "Local-first AI production platform: plans and runs models, agents and tools, checks evidence, delivers versioned artifacts, and learns methods from missions."
+keywords = ["ai-agents", "ai-orchestration", "local-first", "mcp", "model-context-protocol", "production-pipeline", "python", "workflow-automation"]
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.7", "psutil>=5.9"]
+
+[project.optional-dependencies]
+discord = ["discord.py>=2.4"]
+ecrans = ["Pillow>=10"]  # blank-page check of the screen captures (lot H)
+dev = ["pytest>=8", "ruff>=0.6", "Pillow>=10"]
+screenshots = ["playwright>=1.49"]  # examples/reference-run/capture_dashboard.py + CI screenshot
+export = ["playwright>=1.49", "Pillow>=10"]  # export.web_capture: PNG and animated GIF of a web page
+
+[project.scripts]
+usine = "usine.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/usine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

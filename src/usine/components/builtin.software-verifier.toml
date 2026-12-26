@@ -1,0 +1,15 @@
+id = "builtin.software-verifier"
+name = "Acceptance runner"
+kind = "script"
+description = "Runs the program like the user will, on the real input, and checks the outputs."
+[[capabilities]]
+name = "software.verify"
+description = "Run a program on real input and check the produced result"
+quality = 0.9
+inputs = { type = "object", required = ["command"], properties = { command = { type = "array", items = { type = "string" }, description = "placeholders: {python} {project} {out} and any input name ending in \"file\"" } } }
+[execution]
+adapter = "python"
+timeout_s = 180
+[execution.config]
+callable = "usine.builtins.software:verify"
+isolate_worker = true

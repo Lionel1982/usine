@@ -1,0 +1,19 @@
+id = "builtin.code-simplifier"
+name = "Code simplifier"
+kind = "agent"
+description = "Simplifies existing code in an isolated copy with the local coder model, then replays the project's own checks with NVIDIA nanolize's verification engine. Nothing is applied without review."
+[[capabilities]]
+name = "code.simplify"
+description = "Simplify existing code (duplication, dead code, needless layers) while preserving verified behavior, with before/after measures and a report"
+quality = 0.45
+inputs = { type = "object", required = ["root", "scope"], properties = { root = { type = "string", description = "project folder" }, scope = { type = "array", items = { type = "string" }, description = "file globs relative to root" }, checks = { type = "array", description = "explicit check commands: name, argv, compare, timeout" } } }
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 2400
+[execution.config]
+callable = "usine.simplify:simplify_step"
+check = "usine.builtins.llm:model_check"
+role = "coder"

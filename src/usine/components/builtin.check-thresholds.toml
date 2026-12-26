@@ -1,0 +1,13 @@
+id = "builtin.check-thresholds"
+name = "Threshold check"
+kind = "script"
+description = "Checks measured numbers against bounds; schedules a repair and a new measure when out of bounds."
+[[capabilities]]
+name = "check.thresholds"
+description = "Check measured values against minimum and maximum bounds"
+quality = 0.95
+[execution]
+adapter = "python"
+timeout_s = 60
+[execution.config]
+callable = "usine.builtins.structured:thresholds"

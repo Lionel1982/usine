@@ -1,0 +1,19 @@
+id = "builtin.audio-music"
+name = "Music maker (ACE-Step)"
+kind = "agent"
+description = "Composes a piece of music (WAV) with ACE-Step 1.5 running locally (MIT licence, free). Needs the graphics card: it goes through the normal queue, the code model is unloaded for it, and the music engine is stopped again afterwards."
+[[capabilities]]
+name = "audio.music"
+description = "Produce a piece of music (WAV, stereo 48 kHz) from a description of style, mood and instruments: game theme, video soundtrack, ambient loop. params.description REQUIRED (English prompts work best); params.seconds 10-120 (default 30); params.lyrics optional (instrumental otherwise); params.bpm, params.key optional. Checked after generation: file not empty, duration close to the one asked, no silence, no clipping."
+quality = 0.7
+inputs = { type = "object", properties = { description = { type = "string" }, seconds = { type = "number" }, lyrics = { type = "string" }, bpm = { type = "integer" }, key = { type = "string" }, seed = { type = "integer" } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, audio = { type = "object" }, verified = { type = "boolean" } } }
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["comfyui", "ollama"]
+[execution]
+adapter = "python"
+timeout_s = 3600
+[execution.config]
+callable = "usine.builtins.audio:music"
+check = "usine.builtins.audio:check_music"

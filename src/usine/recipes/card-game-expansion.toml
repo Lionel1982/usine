@@ -1,0 +1,124 @@
+# Result type: a new series of cards for an existing card game, designed, implemented, tested,
+# balanced by simulation, then (after a human yes) integrated into the game.
+# Works with any game whose MCP server offers game.rules / game.cards / game.test / game.simulate,
+# and whose project settings give code_files and test_command.
+
+id = "card-game-expansion"
+requires = ["card-game"]  # capability family; offered only to projects whose contract kind satisfies it (no contract: always offered)
+title = "New series of cards for an existing card game"
+when = "The user wants new cards, a new series or an expansion for one of their card games (for example Règnes)."
+acceptance = [
+  "The new cards follow the existing rules and card format",
+  "The game's tests pass with the new cards",
+  "Simulations show no school or strategy winning far more than its share",
+  "The series is integrated into the game only after explicit approval",
+]
+
+[[tasks]]
+key = "rules"
+title = "Read the game rules"
+capability = "game.rules"
+
+[[tasks]]
+key = "cards"
+title = "Read the existing cards"
+capability = "game.cards"
+
+[[tasks]]
+key = "import"
+title = "Bring the game code into the work"
+capability = "project.import"
+params = { prefix = "game", files = "{project:code_files}" }
+
+[[tasks]]
+key = "design"
+title = "Design the new series"
+capability = "content.structured"
+depends_on = ["rules", "cards"]
+inputs = { request = "{request}", rules = { from = "rules" }, existing_cards = { from = "cards" } }
+[tasks.params]
+save_as = "card-series.json"
+role = "writer"
+instructions = """
+Design the new card series asked in the request, for this game.
+- Follow exactly the format of existing_cards (same fields; ids in lower case without accents; costs in the same range).
+- Each card must be implementable with the existing engine concepts described in the rules; explain the mechanics precisely in "effect_rules".
+- Keep the identity of each school; do not make any school dominant.
+- Write names and texts in the language of the request.
+"""
+[tasks.params.schema]
+type = "object"
+required = ["series_name", "theme", "cards", "design_notes"]
+[tasks.params.schema.properties.series_name]
+type = "string"
+[tasks.params.schema.properties.theme]
+type = "string"
+[tasks.params.schema.properties.design_notes]
+type = "string"
+[tasks.params.schema.properties.cards]
+type = "array"
+minItems = 1
+[tasks.params.schema.properties.cards.items]
+type = "object"
+required = ["id", "name", "school", "rank", "type", "cost", "short", "text", "effect_rules"]
+
+[[tasks]]
+key = "implement"
+title = "Implement the new cards in the game"
+capability = "software.change"
+depends_on = ["design", "import"]
+inputs = { series = { from = "design" } }
+[tasks.params]
+project = "game"
+instruction = "Add the cards of `series` to the game: card definitions, their effects in the engine, and tests that check each new effect. Keep every existing card and test working. Use exactly the ids, schools, types and costs of `series`. Every new card must be obtainable in a game the same way existing cards of its type are (on sale), never defined but unreachable."
+
+[[tasks]]
+key = "test"
+title = "Run the game tests"
+capability = "software.test"
+depends_on = ["implement"]
+params = { project = "game", command = "{project:test_command}", max_rounds = 3 }
+
+[[tasks]]
+key = "simulate"
+title = "Simulate games with the new cards"
+capability = "game.simulate"
+depends_on = ["test"]
+inputs = { overrides = { from_artifacts = "game/" }, games = 2000, players = [2, 3, 4] }
+
+[[tasks]]
+key = "balance"
+title = "Check the balance"
+capability = "check.thresholds"
+depends_on = ["simulate"]
+inputs = { data = { from = "simulate" } }
+[tasks.params]
+max_rounds = 3
+repair_project = "game"
+repair_hint = "Adjust the costs or effects of the NEW cards only, to bring the win rates back towards 1.0. Keep the tests passing."
+rules = [
+  { path = "by_players.*.win_rate_by_school.*", min = 0.75, max = 1.25 },
+  { path = "by_players.*.win_rate_by_strategy.*", min = 0.7, max = 1.3 },
+]
+[tasks.params.retest]
+title = "Run the game tests again"
+capability = "software.test"
+params = { project = "game", command = "{project:test_command}", max_rounds = 3 }
+[tasks.params.rerun]
+title = "Simulate again"
+capability = "game.simulate"
+inputs = { overrides = { from_artifacts = "game/" }, games = 2000, players = [2, 3, 4] }
+
+[[tasks]]
+key = "apply"
+title = "Integrate the series into the game"
+capability = "project.apply"
+depends_on = ["balance"]
+params = { prefix = "game" }
+
+[[tasks]]
+key = "deliver"
+title = "Package the series"
+capability = "deliver.package"
+depends_on = ["balance"]
+params = { include = ["game", "card-series.json"] }

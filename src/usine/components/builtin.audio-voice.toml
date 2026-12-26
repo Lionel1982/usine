@@ -1,0 +1,19 @@
+id = "builtin.audio-voice"
+name = "Voice maker"
+kind = "script"
+description = "Speaks a text with a synthetic voice installed in Windows (French: Microsoft Hortense; English: Zira, David), on the CPU. Then the machine's speech recogniser listens to the file and the result is refused if the text is not clearly said. Never imitates a real person."
+[[capabilities]]
+name = "audio.voice"
+description = "Produce a spoken voice file (WAV) from a text: narration, dialogue line, announcement. inputs.text REQUIRED; params.lang 'fr' (default) or 'en'; params.rate -10..10; params.voice optional exact voice name. Synthetic voices only, no cloning of a real person. The spoken text is checked by listening to the file (word error rate), with the heard text returned."
+quality = 0.55
+inputs = { type = "object", required = ["text"], properties = { text = { type = "string" }, lang = { type = "string" }, rate = { type = "integer" }, voice = { type = "string" } } }
+outputs = { type = "object", required = ["files"], properties = { files = { type = "array", items = { type = "string" } }, audio = { type = "object" }, verified = { type = "boolean" }, heard = { type = "string" }, word_error_rate = { type = "number" } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 600
+[execution.config]
+callable = "usine.builtins.audio:voice"
+check = "usine.builtins.audio:check_voice"

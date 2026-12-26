@@ -1,0 +1,12 @@
+{
+ "_note": "Configurations du banc (vague 1, decisions de the owner du 28/11). null = valeur par defaut du moteur : non imposee, mais relevee a chaque essai (contexte effectif, version du moteur). moteur : ollama, ou openai (vLLM sous WSL2 ou llama-server : meme API). Ne jamais modifier une configuration deja utilisee : en ajouter une nouvelle.",
+ "configs": [
+  {"id": "gpt-oss-20b", "moteur": "ollama", "modele": "gpt-oss:20b", "quantification": "MXFP4 (officielle Ollama)", "contexte": null, "temperature": null, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}},
+  {"id": "qwen3.8-27b-q3km", "moteur": "ollama", "modele": "qwen3.8-27b-q3km", "quantification": "Q3_K_M (bartowski)", "contexte": null, "temperature": null, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}},
+  {"id": "glm-4.7-flash-q3", "moteur": "ollama", "modele": "hf.co/unsloth/GLM-4.7-Flash-GGUF:UD-Q3_K_XL", "quantification": "UD-Q3_K_XL (unsloth, non officielle)", "contexte": null, "temperature": null, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}},
+  {"id": "kat-coder-reap50-q4km", "moteur": "ollama", "modele": "hf.co/Ttimms/KAT-Coder-V2.5-Dev-REAP-50-GGUF:Q4_K_M", "quantification": "Q4_K_M (REAP-50, Ttimms, non officielle)", "contexte": null, "temperature": null, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}},
+  {"id": "glm-4.7-flash-q4km", "moteur": "ollama", "modele": "glm-4.7-flash:q4_K_M", "quantification": "Q4_K_M (officielle Ollama, 19 Go : mesure du debordement)", "contexte": null, "temperature": null, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}},
+  {"id": "qwen3-coder-30b", "moteur": "ollama", "modele": "qwen3-coder:30b", "quantification": "Q4_K_M (officielle Ollama)", "contexte": null, "temperature": null, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}},
+  {"id": "qwen3-coder-30b-ctx32k-t0", "moteur": "ollama", "modele": "qwen3-coder:30b", "quantification": "Q4_K_M (officielle Ollama)", "contexte": 32768, "temperature": 0, "max_tokens": null, "delai_s": 900, "endpoint": "http://127.0.0.1:11434", "options": {}}
+ ]
+}

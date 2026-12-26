@@ -1,0 +1,18 @@
+id = "builtin.software-changer"
+name = "Software changer"
+kind = "agent"
+description = "Changes an existing project to implement a described change, with tests; cannot weaken existing tests."
+[[capabilities]]
+name = "software.change"
+description = "Modify an existing software project to implement a change, adding tests"
+quality = 0.45
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 2400
+[execution.config]
+callable = "usine.builtins.software:repair"
+check = "usine.builtins.llm:model_check"
+role = "coder"

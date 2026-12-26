@@ -1,0 +1,19 @@
+id = "builtin.3d-parametric-scad"
+name = "Parametric CAD with OpenSCAD"
+kind = "script"
+description = "Builds mechanical parts with EXACT dimensions from an OpenSCAD script (built-in templates: equerre = L bracket with holes, boitier = two-part box with fit clearance; or any OpenSCAD source written by the planner) using the portable OpenSCAD in <WORKDIR>\\outils. Parameters are passed with -D, so modifying an existing object means re-running the same script with other values, never starting over. The STL is rewritten as binary, exported to 3MF, and measured independently (size, watertight, thickness). CPU only."
+[[capabilities]]
+name = "3d.parametric.scad"
+description = "Make a precisely dimensioned printable part (bracket, support, box with lid, plate with holes, assembly of several parts) from OpenSCAD. params.template = equerre (largeur, branche_a, branche_b, epaisseur, trou_d, trous_par_branche) or boitier (piece=cuve|couvercle|assemblage, long, larg, haut, paroi, jeu), OR params.scad = full OpenSCAD source. params.values = {name: value} overrides the script variables (this is how an existing object is modified). Outputs objet.stl, objet.3mf, objet.scad and a measured conformity report. Not for organic shapes: use a 3D generation workflow for those. WHEN: any request for a technical or mechanical object whose dimensions are given (bracket, equerre, shelf support, box, flange, spacer, plate with holes, assembly): use THIS, never an image-to-3D generation (media.workflow cannot respect millimetres). One task is enough; its objet.stl (and objet.3mf) then feed 3d.print.check / 3d.print.prepare. REQUIRED: params.template (equerre or boitier) OR params.scad (full OpenSCAD source). Put the requested numbers in params.values. Example: 'equerre, 60 mm a plat, 50 mm de haut, 40 mm de large, 4 mm d'epaisseur, deux trous de 5 mm par branche' -> params = {template: equerre, values: {branche_a: 60, branche_b: 50, largeur: 40, epaisseur: 4, trou_d: 5, trous_par_branche: 2}, expect_extents_mm: [60, 50, 40]}. params.expect_extents_mm = requested overall size in mm (any order): the exported file is measured against it."
+quality = 0.8
+inputs = { type = "object", anyOf = [{ required = ["template"] }, { required = ["scad"] }], properties = { template = { type = "string", description = "equerre or boitier (or give scad)" }, scad = { type = "string" }, values = { type = "object", description = "numbers of the request, by variable name" }, expect_extents_mm = { type = "array", items = { type = "number" } }, tol_mm = { type = "number" }, min_wall_mm = { type = "number" } } }
+outputs = { type = "object", required = ["files", "printable"], properties = { files = { type = "array", items = { type = "string" } }, printable = { type = "boolean" }, failed = { type = "array", items = { type = "string" } }, extents_mm = { type = "array", items = { type = "number" } } } }
+[requirements]
+gpu_vram_mb = 0
+exclusive = []
+[execution]
+adapter = "python"
+timeout_s = 900
+[execution.config]
+callable = "usine.builtins.print3d:scad"
+check = "usine.builtins.print3d:check"

@@ -1,0 +1,17 @@
+id = "builtin.product-auditor"
+name = "Product coherence auditor"
+kind = "script"
+description = "Relit les fichiers média réellement produits dans le manifeste du blueprint et liste les ressources, entités, usages ou validations manquants."
+
+[[capabilities]]
+name = "product.audit"
+description = "Audit product blueprint coherence: reconcile produced media artifacts into the asset manifest, map files to entities and report missing assets, unlinked files, composite sheets not isolated and pending validations. No generation, no model call."
+quality = 0.95
+
+[execution]
+adapter = "python"
+timeout_s = 120
+
+[execution.config]
+callable = "usine.product:inspect_task"
+isolate_worker = false

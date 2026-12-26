@@ -1,0 +1,25 @@
+# 14/12 (the owner: a 2-minute video request produced nothing). A video is a media result, made in ComfyUI by the factory itself.
+id = "short-video"
+title = "Short animated video (MP4) made with ComfyUI"
+when = "The user wants a video, a clip, an animation or a short film: a scene, a story, characters in action. Not code."
+acceptance = [
+  "An MP4 file plays from start to end",
+  "Its length is the one asked (to the nearest 5 seconds)",
+  "The characters and the style asked are recognisable in the shots",
+]
+
+[[tasks]]
+key = "video"
+title = "Storyboard, shots and assembly of the video"
+capability = "media.video"
+inputs = { request = "{request}" }
+# 23/12: high-quality pipeline = motion plan, identity anchor per segment (true last frame -> photo check),
+# sampled visual check (3-5 frames), targeted repair with brake, overlap/fade + interpolation + final continuity.
+params = { quality = "qualite" }
+
+[[tasks]]
+key = "deliver"
+title = "Package the video"
+capability = "deliver.package"
+depends_on = ["video"]
+params = { include = ["result"] }

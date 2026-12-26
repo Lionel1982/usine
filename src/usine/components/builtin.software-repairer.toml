@@ -1,0 +1,18 @@
+id = "builtin.software-repairer"
+name = "Software repairer"
+kind = "agent"
+description = "Fixes a project from a failure report; cannot weaken tests."
+[[capabilities]]
+name = "software.repair"
+description = "Fix a software project given a failure report"
+quality = 0.5
+[requirements]
+gpu_vram_mb = 12000
+exclusive = ["ollama"]
+[execution]
+adapter = "python"
+timeout_s = 1800
+[execution.config]
+callable = "usine.builtins.software:repair"
+check = "usine.builtins.llm:model_check"
+role = "coder"
